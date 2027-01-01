@@ -17,8 +17,15 @@ const CUSTOM = "自定义";
 const MENU_KEYS = PRESETS.map(function (p) { return p.key; }).concat([CUSTOM]);
 const TAG_PANEL = 20122991;
 const TAG_SHEET = 20122992;
-const BAR_W = 54, BAR_H = 162, ROW_H = 54, BAR_R = 27;
-const ACCENT = [0.0, 0.41, 1.0];
+// Visual constants. Only APIs already proven on device are used here:
+// initWithFrame_ / setBackgroundColor_ / setUserInteractionEnabled_ / setTag_ / addSubview_ /
+// layer() + setCornerRadius_ + setBorderWidth_ + setBorderColor_ + setShadowOpacity_ + setShadowRadius_ /
+// setText_ / setTextColor_ / setFont_ / setTextAlignment_ / CGColor / setCenter_ / setAlpha_ / setHidden_ / setFrame_.
+const BAR_W = 54, BAR_H = 168, BAR_R = 27;
+const CHIP_S = 46, CHIP_X = 4, CHIP_Y = [6, 61, 116];
+const BAND_TR = 58, BAND_CL = 113;
+const ACCENT = [0.0, 0.45, 1.0];
+const PANEL_BG = [0.06, 0.10, 0.18, 0.92];
 
 let state = { iid: "", ent: "", entT: 0, entX: 0, token: "", tokenLeft: -1, fab: null, lastPb: -1, lastText: "", lastAt: 0, guardUntil: 0 };
 let busy = false;
@@ -385,30 +392,15 @@ function runTask(fn) {
 }
 
 // ---------- floating bar + sheet views ----------
-function mkBlur(frame, radius, style) {
-  try {
-    const e = cls("UIBlurEffect").effectWithStyle_(style);
-    if (e == null) return null;
-    const v = cls("UIVisualEffectView").alloc().initWithEffect_(e);
-    if (v == null) return null;
-    v.setFrame_(frame);
-    v.setUserInteractionEnabled_(false);
-    const L = v.layer();
-    L.setCornerRadius_(radius);
-    L.setCornerCurve_(1);
-    v.setClipsToBounds_(true);
-    return v;
-  } catch (err) { log("blur", err); return null; }
-}
 function chip(l, bg, radius) {
   l.setBackgroundColor_(bg);
   const L = l.layer();
-  L.setCornerRadius_(radius);
-  L.setCornerCurve_(1);
+  if (L != null) L.setCornerRadius_(radius);
   return l;
 }
 function accentColor(a) { return cls("UIColor").colorWithRed_green_blue_alpha_(ACCENT[0], ACCENT[1], ACCENT[2], a); }
 function whiteColor(a) { return cls("UIColor").colorWithWhite_alpha_(1, a); }
+function uiColor(r, g, b, a) { return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a); }
 function mkLabel(text, frame, size, weight) {
   const l = cls("UILabel").alloc().initWithFrame_(frame);
   l.setText_(text);
@@ -419,25 +411,32 @@ function mkLabel(text, frame, size, weight) {
   l.setBackgroundColor_(cls("UIColor").clearColor());
   return l;
 }
+// A thin 1pt separator drawn as a plain view (no gradients, no layer tricks).
+function mkHairline(frame, alpha) {
+  const v = cls("UIImageView").alloc().initWithFrame_(frame);
+  v.setBackgroundColor_(whiteColor(alpha == null ? 0.1 : alpha));
+  v.setUserInteractionEnabled_(false);
+  return v;
+}
 function buildBar() {
   if (panel) return;
   panel = cls("UIImageView").alloc().initWithFrame_([0, 0, BAR_W, BAR_H]);
-  panel.setBackgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.07, 0.11, 0.19, 0.88));
+  panel.setBackgroundColor_(uiColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], PANEL_BG[3]));
   panel.setUserInteractionEnabled_(true);
   panel.setTag_(TAG_PANEL);
   const L = panel.layer();
-  L.setCornerRadius_(BAR_R);
-  L.setCornerCurve_(1);
-  L.setBorderWidth_(0.5);
-  L.setBorderColor_(whiteColor(0.22).CGColor());
-  L.setShadowOpacity_(0.28);
-  L.setShadowRadius_(10);
-  L.setShadowOffset_([0, 3]);
-  const blur = mkBlur([0, 0, BAR_W, BAR_H], BAR_R, 16);
-  if (blur) panel.addSubview_(blur);
-  lblT = chip(mkLabel("译", [5, 5, 44, 44], 19, 0.4), accentColor(0.95), 15);
-  lblC = chip(mkLabel("清", [5, 59, 44, 44], 16, 0.3), whiteColor(0.12), 15);
-  lblS = chip(mkLabel("设", [5, 113, 44, 44], 16, 0.3), whiteColor(0.12), 15);
+  if (L != null) {
+    L.setCornerRadius_(BAR_R);
+    L.setBorderWidth_(1);
+    L.setBorderColor_(whiteColor(0.18).CGColor());
+    L.setShadowOpacity_(0.25);
+    L.setShadowRadius_(10);
+  }
+  panel.addSubview_(mkHairline([8, BAND_TR - 1, BAR_W - 16, 1], 0.08));
+  panel.addSubview_(mkHairline([8, BAND_CL - 1, BAR_W - 16, 1], 0.08));
+  lblT = chip(mkLabel("译", [CHIP_X, CHIP_Y[0], CHIP_S, CHIP_S], 20, 0.4), accentColor(0.95), 16);
+  lblC = chip(mkLabel("清", [CHIP_X, CHIP_Y[1], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
+  lblS = chip(mkLabel("设", [CHIP_X, CHIP_Y[2], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
   panel.addSubview_(lblT);
   panel.addSubview_(lblC);
   panel.addSubview_(lblS);
@@ -478,7 +477,10 @@ function isSame(a, b) {
 function ensureBar() {
   const w = mainWindow();
   if (!w) return;
-  buildBar();
+  if (!panel) {
+    try { buildBar(); } catch (e) { log("buildBar", e); panel = null; }
+  }
+  if (!panel) return;
   try {
     const sv = panel.superview();
     if (sv == null || !isSame(sv, w)) w.addSubview_(panel);
@@ -529,46 +531,47 @@ function openSheet() {
     const pad = 16, rowH = 44, rowGap = 8;
     let y = 16;
     const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 400]);
-    box.setBackgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.07, 0.11, 0.19, 0.92));
+    box.setBackgroundColor_(uiColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], 0.96));
     box.setUserInteractionEnabled_(true);
     box.setTag_(TAG_SHEET);
     const BL = box.layer();
-    BL.setCornerRadius_(22);
-    BL.setCornerCurve_(1);
-    BL.setBorderWidth_(0.5);
-    BL.setBorderColor_(whiteColor(0.22).CGColor());
-    BL.setShadowOpacity_(0.3);
-    BL.setShadowRadius_(14);
-    BL.setShadowOffset_([0, 4]);
-    const blur = mkBlur([0, 0, sw, 400], 22, 18);
-    if (blur) box.addSubview_(blur);
+    if (BL != null) {
+      BL.setCornerRadius_(22);
+      BL.setBorderWidth_(1);
+      BL.setBorderColor_(whiteColor(0.18).CGColor());
+      BL.setShadowOpacity_(0.3);
+      BL.setShadowRadius_(14);
+    }
     box.addSubview_(mkLabel("越聊翻译", [pad, y, sw - pad * 2, 24], 17, 0.4));
-    y += 26;
+    y += 25;
     statusLabel = mkLabel(statusText(), [pad, y, sw - pad * 2, 18], 12, 0.0);
-    statusLabel.setTextColor_(whiteColor(0.62));
+    statusLabel.setTextColor_(whiteColor(0.58));
     box.addSubview_(statusLabel);
-    y += 26;
+    y += 21;
+    box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
+    y += 12;
     sheetLayout = { rows: [], refresh: null, newacc: null, pad: pad, sw: sw };
     const cur = presetKey();
     for (let i = 0; i < MENU_KEYS.length; i++) {
       const key = MENU_KEYS[i];
-      const r = mkLabel(key, [pad, y, sw - pad * 2, rowH - rowGap], 15, key === cur ? 0.4 : 0.23);
-      chip(r, key === cur ? accentColor(0.9) : whiteColor(0.08), 12);
+      const isCur = key === cur;
+      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], 15, isCur ? 0.4 : 0.23);
+      chip(r, isCur ? accentColor(0.9) : whiteColor(0.08), 13);
+      if (!isCur) r.setTextColor_(whiteColor(0.92));
       box.addSubview_(r);
-      sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key });
+      sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key, label: r });
       y += rowH;
     }
-    y += 4;
+    y += 6;
     const bw = (sw - pad * 2 - 8) / 2;
-    const b1 = chip(mkLabel("续期", [pad, y, bw, 42], 15, 0.3), whiteColor(0.14), 12);
+    const b1 = chip(mkLabel("续期", [pad, y, bw, 44], 15, 0.3), whiteColor(0.15), 13);
     box.addSubview_(b1);
-    sheetLayout.refresh = { x0: pad, y0: y, x1: pad + bw, y1: y + 42 };
+    sheetLayout.refresh = { x0: pad, y0: y, x1: pad + bw, y1: y + 44 };
     const x2 = pad + bw + 8;
-    const b2 = chip(mkLabel("换新号", [x2, y, bw, 42], 15, 0.3), whiteColor(0.14), 12);
+    const b2 = chip(mkLabel("换新号", [x2, y, bw, 44], 15, 0.3), whiteColor(0.15), 13);
     box.addSubview_(b2);
-    sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + bw, y1: y + 42 };
-    y += 42 + pad;
-    if (blur) blur.setFrame_([0, 0, sw, y]);
+    sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + bw, y1: y + 44 };
+    y += 44 + pad;
     const top = Math.max(70, (wh - y) / 2);
     box.setFrame_([(ww - sw) / 2, top, sw, y]);
     sheet = box;
@@ -645,8 +648,8 @@ function onTouch(phase, self, touches) {
         const t = touches.anyObject(); const p = locInWindow(t); const f = frameOf(panel);
         const lx = p[0] - f[0], ly = p[1] - f[1];
         if (lx < 0 || lx > f[2] || ly < 0 || ly > f[3]) return;
-        if (ly < ROW_H) after(0.02, function () { runTask(doTranslate); });
-        else if (ly < ROW_H * 2) after(0.02, function () { runTask(doClear); });
+        if (ly < BAND_TR) after(0.02, function () { runTask(doTranslate); });
+        else if (ly < BAND_CL) after(0.02, function () { runTask(doClear); });
         else toggleSheet();
       } catch (e) {}
     } else if (phase === "cancelled") {
@@ -688,17 +691,24 @@ onSwitch(function (on) {
 });
 
 // ---------- start ----------
-loadState();
-ensureBar();
-after(0.5, ensureBar);
-after(1.2, ensureBar);
-every(2, ensureBar);
-every(2, autoClipboard);
-after(0.8, function () {
-  runTask(function () {
-    if (needRefresh()) refreshCredentials(false);
-    else ensureTokenSync();
-    setStatus();
-  });
-});
-log("YLPro started", state.ent ? "ent ok" : "no ent");
+// Each step is isolated: a throw in one must not stop the timers from being registered,
+// or the bar would never be retried after a failure.
+function boot() {
+  try { loadState(); } catch (e) { log("boot.load", e); }
+  try { ensureBar(); } catch (e) { log("boot.bar", e); }
+  try { after(0.5, ensureBar); } catch (e) { log("boot.t1", e); }
+  try { after(1.2, ensureBar); } catch (e) { log("boot.t2", e); }
+  try { every(2, ensureBar); } catch (e) { log("boot.t3", e); }
+  try { every(2, autoClipboard); } catch (e) { log("boot.t4", e); }
+  try {
+    after(0.8, function () {
+      runTask(function () {
+        if (needRefresh()) refreshCredentials(false);
+        else ensureTokenSync();
+        setStatus();
+      });
+    });
+  } catch (e) { log("boot.cred", e); }
+  try { log("YLPro started", state.ent ? "ent ok" : "no ent"); } catch (e) {}
+}
+try { boot(); } catch (e) { log("boot", e); }
