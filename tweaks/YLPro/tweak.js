@@ -21,9 +21,11 @@ const TAG_SHEET = 20122992;
 // initWithFrame_ / setBackgroundColor_ / setUserInteractionEnabled_ / setTag_ / addSubview_ /
 // layer() + setCornerRadius_ + setBorderWidth_ + setBorderColor_ + setShadowOpacity_ + setShadowRadius_ /
 // setText_ / setTextColor_ / setFont_ / setTextAlignment_ / CGColor / setCenter_ / setAlpha_ / setHidden_ / setFrame_.
-const BAR_W = 54, BAR_H = 168, BAR_R = 27;
-const CHIP_S = 46, CHIP_X = 4, CHIP_Y = [6, 61, 116];
-const BAND_TR = 58, BAND_CL = 113;
+// 6 + 46 + 6 + 46 + 6 + 46 + 6 = 162: even margins and even gaps, no lopsided padding.
+const BAR_W = 54, BAR_H = 162, BAR_R = 27;
+const CHIP_S = 46, CHIP_X = 4, CHIP_Y = [6, 58, 110];
+const SEP_Y = [55, 107];
+const BAND_TR = 58, BAND_CL = 110;
 const ACCENT = [0.0, 0.45, 1.0];
 const PANEL_BG = [0.06, 0.10, 0.18, 0.92];
 
@@ -401,12 +403,12 @@ function chip(l, bg, radius) {
 function accentColor(a) { return cls("UIColor").colorWithRed_green_blue_alpha_(ACCENT[0], ACCENT[1], ACCENT[2], a); }
 function whiteColor(a) { return cls("UIColor").colorWithWhite_alpha_(1, a); }
 function uiColor(r, g, b, a) { return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a); }
-function mkLabel(text, frame, size, weight) {
+function mkLabel(text, frame, size, weight, align) {
   const l = cls("UILabel").alloc().initWithFrame_(frame);
   l.setText_(text);
   l.setTextColor_(cls("UIColor").whiteColor());
   l.setFont_(cls("UIFont").systemFontOfSize_weight_(size, weight == null ? 0.23 : weight));
-  l.setTextAlignment_(1);
+  l.setTextAlignment_(align == null ? 1 : align);
   l.setUserInteractionEnabled_(false);
   l.setBackgroundColor_(cls("UIColor").clearColor());
   return l;
@@ -432,8 +434,8 @@ function buildBar() {
     L.setShadowOpacity_(0.25);
     L.setShadowRadius_(10);
   }
-  panel.addSubview_(mkHairline([8, BAND_TR - 1, BAR_W - 16, 1], 0.08));
-  panel.addSubview_(mkHairline([8, BAND_CL - 1, BAR_W - 16, 1], 0.08));
+  panel.addSubview_(mkHairline([8, SEP_Y[0], BAR_W - 16, 1], 0.08));
+  panel.addSubview_(mkHairline([8, SEP_Y[1], BAR_W - 16, 1], 0.08));
   lblT = chip(mkLabel("译", [CHIP_X, CHIP_Y[0], CHIP_S, CHIP_S], 20, 0.4), accentColor(0.95), 16);
   lblC = chip(mkLabel("清", [CHIP_X, CHIP_Y[1], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
   lblS = chip(mkLabel("设", [CHIP_X, CHIP_Y[2], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
@@ -487,11 +489,14 @@ function ensureBar() {
     const b = w.bounds();
     const c = clampCenter(state.fab && state.fab.length === 2 ? state.fab : [N(b[2]) - 44, N(b[3]) * 0.5], w);
     panel.setCenter_(c);
-    w.bringSubviewToFront_(panel);
+    // The sheet is modal: while it is open the bar stays below it and is not raised again,
+    // or the 2 s ensureBar tick would keep covering the sheet with the bar.
     if (sheet) {
       const ssv = sheet.superview();
       if (ssv == null || !isSame(ssv, w)) w.addSubview_(sheet);
       w.bringSubviewToFront_(sheet);
+    } else {
+      w.bringSubviewToFront_(panel);
     }
   } catch (e) { log("bar", e); }
 }
@@ -527,9 +532,20 @@ function openSheet() {
   if (!w) return;
   try {
     const wb = w.bounds(), ww = N(wb[2]), wh = N(wb[3]);
-    const sw = Math.min(312, ww - 32);
-    const pad = 16, rowH = 44, rowGap = 8;
-    let y = 16;
+    // Keep the sheet clear of the bar so the 设 button stays visible and tappable:
+    // clamp the width to the free side and put the sheet on that side.
+    const gap = 10;
+    let barL = 0, barR = 0, barOnRight = true;
+    try {
+      const bf = panel ? frameOf(panel) : null;
+      if (bf) { barL = bf[0]; barR = bf[0] + bf[2]; barOnRight = (barL + barR) / 2 > ww / 2; }
+    } catch (e) {}
+    const sideMargin = 16;
+    const freeW = barOnRight ? barL - gap - sideMargin : ww - barR - gap - sideMargin;
+    const sw = Math.min(300, Math.max(220, freeW));
+    const sx = barOnRight ? sideMargin : ww - sideMargin - sw;
+    const pad = 18, rowH = 46, rowGap = 8;
+    let y = 18;
     const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 400]);
     box.setBackgroundColor_(uiColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], 0.96));
     box.setUserInteractionEnabled_(true);
@@ -542,38 +558,43 @@ function openSheet() {
       BL.setShadowOpacity_(0.3);
       BL.setShadowRadius_(14);
     }
-    box.addSubview_(mkLabel("越聊翻译", [pad, y, sw - pad * 2, 24], 17, 0.4));
-    y += 25;
-    statusLabel = mkLabel(statusText(), [pad, y, sw - pad * 2, 18], 12, 0.0);
-    statusLabel.setTextColor_(whiteColor(0.58));
+    // Header: title left, status right, one shared baseline and one shared height.
+    const titleW = 96;
+    const title = mkLabel("越聊翻译", [pad, y, titleW, 22], 16, 0.4, 0);
+    box.addSubview_(title);
+    statusLabel = mkLabel(statusText(), [pad + titleW, y, sw - pad * 2 - titleW, 22], 11, 0.0, 2);
+    statusLabel.setTextColor_(whiteColor(0.55));
     box.addSubview_(statusLabel);
-    y += 21;
+    y += 22 + 14;
     box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
-    y += 12;
+    y += 16;
     sheetLayout = { rows: [], refresh: null, newacc: null, pad: pad, sw: sw };
     const cur = presetKey();
     for (let i = 0; i < MENU_KEYS.length; i++) {
       const key = MENU_KEYS[i];
       const isCur = key === cur;
-      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], 15, isCur ? 0.4 : 0.23);
-      chip(r, isCur ? accentColor(0.9) : whiteColor(0.08), 13);
-      if (!isCur) r.setTextColor_(whiteColor(0.92));
+      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], 15, isCur ? 0.4 : 0.23, isCur ? 1 : 0);
+      chip(r, isCur ? accentColor(0.9) : whiteColor(0.07), 12);
+      if (!isCur) r.setTextColor_(whiteColor(0.9));
       box.addSubview_(r);
       sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key, label: r });
       y += rowH;
     }
-    y += 6;
-    const bw = (sw - pad * 2 - 8) / 2;
-    const b1 = chip(mkLabel("续期", [pad, y, bw, 44], 15, 0.3), whiteColor(0.15), 13);
+    y += 4;
+    box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
+    y += 14;
+    // Footer buttons: same 38pt height as a row's visible pill, not taller than the list above them.
+    const BH = 38, BW = (sw - pad * 2 - 10) / 2;
+    const b1 = chip(mkLabel("续期", [pad, y, BW, BH], 14, 0.3), whiteColor(0.14), 11);
     box.addSubview_(b1);
-    sheetLayout.refresh = { x0: pad, y0: y, x1: pad + bw, y1: y + 44 };
-    const x2 = pad + bw + 8;
-    const b2 = chip(mkLabel("换新号", [x2, y, bw, 44], 15, 0.3), whiteColor(0.15), 13);
+    sheetLayout.refresh = { x0: pad, y0: y, x1: pad + BW, y1: y + BH };
+    const x2 = pad + BW + 10;
+    const b2 = chip(mkLabel("换新号", [x2, y, BW, BH], 14, 0.3), whiteColor(0.14), 11);
     box.addSubview_(b2);
-    sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + bw, y1: y + 44 };
-    y += 44 + pad;
+    sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + BW, y1: y + BH };
+    y += BH + pad;
     const top = Math.max(70, (wh - y) / 2);
-    box.setFrame_([(ww - sw) / 2, top, sw, y]);
+    box.setFrame_([sx, top, sw, y]);
     sheet = box;
     w.addSubview_(box);
     w.bringSubviewToFront_(box);
