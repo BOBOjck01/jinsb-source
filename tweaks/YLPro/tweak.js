@@ -22,11 +22,10 @@ const TAG_SCRIM = 20122993;
 // initWithFrame_ / setBackgroundColor_ / setUserInteractionEnabled_ / setTag_ / addSubview_ /
 // layer() + setCornerRadius_ + setBorderWidth_ + setBorderColor_ + setShadowOpacity_ + setShadowRadius_ /
 // setText_ / setTextColor_ / setFont_ / setTextAlignment_ / CGColor / setCenter_ / setAlpha_ / setHidden_ / setFrame_.
-// 6 + 46 + 6 + 46 + 6 + 46 + 6 = 162: even margins and even gaps, no lopsided padding.
-const BAR_W = 54, BAR_H = 162, BAR_R = 27;
-const CHIP_S = 46, CHIP_X = 4, CHIP_Y = [6, 58, 110];
-const SEP_Y = [55, 107];
-const BAND_TR = 58, BAND_CL = 110;
+// 6 + 40 + 6 + 40 + 6 + 40 + 6 = 144: three circles in one pill, even margins and even gaps.
+const BAR_W = 52, BAR_H = 144, BAR_R = 26;
+const CHIP_S = 40, CHIP_X = 6, CHIP_Y = [6, 52, 98];
+const BAND_TR = 52, BAND_CL = 98;
 const ACCENT = [0.0, 0.45, 1.0];
 const PANEL_BG = [0.06, 0.10, 0.18, 0.92];
 // One type size and one corner radius for every pill in the sheet (list rows and footer buttons alike).
@@ -38,6 +37,7 @@ let panel = null, lblT = null, lblC = null, lblS = null;
 let sheet = null, statusLabel = null, sheetLayout = null, scrim = null;
 let barDrag = null;
 let pbInit = false;
+let switchOn = true;          // the tweak switch in jinsb's Tweaks tab
 let barBaseText = "译";      // label text when idle, so the busy state can be restored
 let barHintTimer = 0;
 let lastTapAt = 0;
@@ -415,6 +415,19 @@ function chip(l, bg, radius) {
   if (L != null) L.setCornerRadius_(radius);
   return l;
 }
+// A pill button: rounded to half its height, with a thin hairline border so it reads as an action
+// rather than a block of colour.
+function pill(l, bg, radius, borderA) {
+  chip(l, bg, radius);
+  try {
+    const L = l.layer();
+    if (L != null && borderA != null) {
+      L.setBorderWidth_(1);
+      L.setBorderColor_(whiteColor(borderA).CGColor());
+    }
+  } catch (e) {}
+  return l;
+}
 function accentColor(a) { return cls("UIColor").colorWithRed_green_blue_alpha_(ACCENT[0], ACCENT[1], ACCENT[2], a); }
 function whiteColor(a) { return cls("UIColor").colorWithWhite_alpha_(1, a); }
 function uiColor(r, g, b, a) { return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a); }
@@ -449,11 +462,10 @@ function buildBar() {
     L.setShadowOpacity_(0.25);
     L.setShadowRadius_(10);
   }
-  panel.addSubview_(mkHairline([8, SEP_Y[0], BAR_W - 16, 1], 0.08));
-  panel.addSubview_(mkHairline([8, SEP_Y[1], BAR_W - 16, 1], 0.08));
-  lblT = chip(mkLabel("译", [CHIP_X, CHIP_Y[0], CHIP_S, CHIP_S], 20, 0.4), accentColor(0.95), 16);
-  lblC = chip(mkLabel("清", [CHIP_X, CHIP_Y[1], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
-  lblS = chip(mkLabel("设", [CHIP_X, CHIP_Y[2], CHIP_S, CHIP_S], 17, 0.3), whiteColor(0.13), 16);
+  // Round buttons (radius = half the side) instead of square chips: they match the pill shape of the bar.
+  lblT = chip(mkLabel("译", [CHIP_X, CHIP_Y[0], CHIP_S, CHIP_S], 18, 0.4), accentColor(0.95), CHIP_S / 2);
+  lblC = chip(mkLabel("清", [CHIP_X, CHIP_Y[1], CHIP_S, CHIP_S], 15, 0.3), whiteColor(0.12), CHIP_S / 2);
+  lblS = chip(mkLabel("设", [CHIP_X, CHIP_Y[2], CHIP_S, CHIP_S], 15, 0.3), whiteColor(0.12), CHIP_S / 2);
   panel.addSubview_(lblT);
   panel.addSubview_(lblC);
   panel.addSubview_(lblS);
@@ -515,6 +527,7 @@ function ensureBar() {
     } else {
       w.bringSubviewToFront_(panel);
     }
+    syncBarVisible();
   } catch (e) { log("bar", e); }
 }
 function statusText() {
@@ -525,6 +538,9 @@ function statusText() {
   // Short forms: the full wording needed ~214 pt, the line only has ~236 pt at 11 pt on a 272 pt sheet.
   return "试用 " + days + "天 · 凭据 " + hrs + "h" + (state.tokenLeft >= 0 ? " · 余 " + state.tokenLeft : "");
 }
+// The header keeps a fixed two-line block whether or not a second line is needed, so the list below
+// never shifts; the status line is one centred line of small text under the title.
+function headerHeight() { return 24 + 16; }
 function setStatus(msg) {
   if (statusLabel) { try { statusLabel.setText_(msg || statusText()); } catch (e) {} }
 }
@@ -571,38 +587,31 @@ function hintBar(glyph, ms, color) {
     });
   } catch (e) {}
 }
+function syncBarVisible() {
+  try { if (panel) panel.setHidden_(!!sheet || !switchOn); } catch (e) {}
+}
 function closeSheet() {
   if (sheet) { try { sheet.removeFromSuperview(); } catch (e) {} }
   if (scrim) { try { scrim.removeFromSuperview(); } catch (e) {} }
   sheet = null; sheetLayout = null; statusLabel = null; scrim = null;
+  syncBarVisible();
 }
 function openSheet() {
   const w = mainWindow();
   if (!w) return;
   try {
     const wb = w.bounds(), ww = N(wb[2]), wh = N(wb[3]);
-    // Keep the sheet clear of the bar so the 设 button stays visible and tappable:
-    // clamp the width to the free side and put the sheet on that side.
-    const gap = 10;
-    let barL = 0, barR = 0, barOnRight = true;
-    try {
-      const bf = panel ? frameOf(panel) : null;
-      if (bf) { barL = bf[0]; barR = bf[0] + bf[2]; barOnRight = (barL + barR) / 2 > ww / 2; }
-    } catch (e) {}
-    const sideMargin = 16;
-    const freeW = barOnRight ? barL - gap - sideMargin : ww - barR - gap - sideMargin;
-    const sw = Math.min(300, Math.max(220, freeW));
-    const sx = barOnRight ? sideMargin : ww - sideMargin - sw;
-    const pad = 18, rowH = 46, rowGap = 8;
-    let y = 18;
-    // A full-screen scrim under the sheet: tapping anywhere outside closes it (standard iOS behaviour)
-    // and it stops the chat below from receiving that tap.
+    const sw = Math.min(300, ww - 40);
+    const sx = (ww - sw) / 2;
+    const pad = 18;
+    let y = 16;
+    // A transparent full-screen catcher: a tap outside closes the sheet and stops it reaching the chat.
     const sc = cls("UIImageView").alloc().initWithFrame_([0, 0, ww, wh]);
-    sc.setBackgroundColor_(uiColor(0, 0, 0, 0.28));
+    sc.setBackgroundColor_(cls("UIColor").clearColor());
     sc.setUserInteractionEnabled_(true);
     sc.setTag_(TAG_SCRIM);
     scrim = sc;
-    const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 400]);
+    const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 10]);
     box.setBackgroundColor_(uiColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], 0.96));
     box.setUserInteractionEnabled_(true);
     box.setTag_(TAG_SHEET);
@@ -614,48 +623,47 @@ function openSheet() {
       BL.setShadowOpacity_(0.3);
       BL.setShadowRadius_(14);
     }
-    // Header: title on its own line, status on the next one at full width.
-    // (Side by side the status needs ~214 pt but only had ~140 pt, so it was squeezed.)
-    const title = mkLabel("越聊翻译", [pad, y, sw - pad * 2, 22], 16, 0.4, 0);
-    box.addSubview_(title);
-    y += 24;
-    statusLabel = mkLabel(statusText(), [pad, y, sw - pad * 2, 16], 11, 0.0, 0);
+    // Header: title left, short status right — one compact row, no full-width strip.
+    box.addSubview_(mkLabel("越聊翻译", [pad, y, 76, 22], 16, 0.4, 0));
+    statusLabel = mkLabel(statusText(), [pad + 76, y, sw - pad * 2 - 76, 22], 11, 0.0, 2);
     statusLabel.setTextColor_(whiteColor(0.55));
     box.addSubview_(statusLabel);
-    y += 16 + 12;
+    y += 22 + 14;
     box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
-    y += 16;
+    y += 12;
     // Last failure, if any: the reason a tap did nothing, kept until it is fixed or cleared.
     if (state.lastErr) {
-      const errLine = mkLabel("上次： " + state.lastErr, [pad, y, sw - pad * 2, 18], 11, 0.0, 0);
+      const errLine = mkLabel("上次：" + state.lastErr, [pad, y, sw - pad * 2, 18], 11, 0.0, 0);
       errLine.setTextColor_(cls("UIColor").systemRedColor());
       box.addSubview_(errLine);
       y += 20;
       box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
-      y += 14;
+      y += 12;
     }
+    // Rows are plain list items; only the active one gets a pill behind it.
     sheetLayout = { rows: [], refresh: null, newacc: null, pad: pad, sw: sw };
     const cur = presetKey();
+    const rowH = 40, rowGap = 4;
     for (let i = 0; i < MENU_KEYS.length; i++) {
       const key = MENU_KEYS[i];
       const isCur = key === cur;
-      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], ROW_FONT, isCur ? 0.4 : 0.23, isCur ? 1 : 0);
-      chip(r, isCur ? accentColor(0.9) : whiteColor(0.07), ROW_R);
+      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH], ROW_FONT, isCur ? 0.4 : 0.23, 0);
+      if (isCur) chip(r, accentColor(0.9), rowH / 2);
       if (!isCur) r.setTextColor_(whiteColor(0.9));
       box.addSubview_(r);
-      sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key, label: r });
-      y += rowH;
+      sheetLayout.rows.push({ y0: y, y1: y + rowH, key: key, label: r });
+      y += rowH + rowGap;
     }
-    y += 4;
+    y += 6;
     box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
     y += 14;
-    // Footer buttons: same height, font size and corner radius as a list row, so the two read as one system.
-    const BH = rowH - rowGap, BW = (sw - pad * 2 - 10) / 2;
-    const b1 = chip(mkLabel("续期", [pad, y, BW, BH], ROW_FONT, 0.3), whiteColor(0.14), ROW_R);
+    // Footer actions: pills with a hairline border — buttons, not blocks.
+    const BH = 36, BW = (sw - pad * 2 - 10) / 2;
+    const b1 = pill(mkLabel("续期", [pad, y, BW, BH], 13.5, 0.3), whiteColor(0.10), BH / 2, 0.22);
     box.addSubview_(b1);
     sheetLayout.refresh = { x0: pad, y0: y, x1: pad + BW, y1: y + BH };
     const x2 = pad + BW + 10;
-    const b2 = chip(mkLabel("换新号", [x2, y, BW, BH], ROW_FONT, 0.3), whiteColor(0.14), ROW_R);
+    const b2 = pill(mkLabel("换新号", [x2, y, BW, BH], 13.5, 0.3), whiteColor(0.10), BH / 2, 0.22);
     box.addSubview_(b2);
     sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + BW, y1: y + BH };
     y += BH + pad;
@@ -665,6 +673,8 @@ function openSheet() {
     w.addSubview_(sc);
     w.addSubview_(box);
     w.bringSubviewToFront_(box);
+    // The bar steps aside while the sheet is open — otherwise it peeks out from behind the card.
+    syncBarVisible();
   } catch (e) { log("sheet", e); }
 }
 function pickPreset(key) {
@@ -777,8 +787,9 @@ hook("UIImageView", "touchesCancelled:withEvent:", function (self, orig, touches
 onPrefs(function () { setStatus(); });
 onSwitch(function (on) {
   try {
-    if (!on) { closeSheet(); if (panel) panel.setHidden_(true); }
-    else if (panel) panel.setHidden_(false);
+    switchOn = !!on;
+    if (!on) closeSheet();
+    syncBarVisible();
   } catch (e) {}
 });
 
