@@ -1,19 +1,19 @@
 {
   "id": "com.hams.ylpro",
-  "name": "YLPro",
-  "version": "1.0.0",
+  "name": "越聊翻译",
+  "version": "1.0.1",
   "author": "hams",
   "section": "Apps",
   "app": "vn.com.vng.zingalo",
-  "description": "zh-vi translate with pronoun presets.",
+  "description": "Zalo 悬浮球 · 中越互译 · 人称预设",
   "prefs": [
-    { "key": "preset", "title": "Preset", "kind": "choice", "default": "coupleF", "options": ["coupleF", "coupleM", "father", "mother", "friend", "custom"] },
-    { "key": "region", "title": "Region", "kind": "choice", "default": "south", "options": ["south", "north"] },
-    { "key": "tone", "title": "Tone", "kind": "choice", "default": "friendly", "options": ["friendly", "formal", "business"] },
-    { "key": "pronoun", "title": "Custom: other (anh/em/ba/con)", "kind": "text", "default": "em" },
-    { "key": "self", "title": "Custom: self (anh/em/ba/con)", "kind": "text", "default": "anh" },
-    { "key": "auto", "title": "Auto translate clipboard", "kind": "switch", "default": true },
-    { "key": "direction", "title": "Direction", "kind": "choice", "default": "auto", "options": ["auto", "zh-vi", "vi-zh"] },
-    { "kind": "note", "title": "Floating bar: top = translate, middle = clear, bottom = settings. Re-inject after Zalo restarts." }
+    { "key": "preset", "title": "人称关系", "kind": "choice", "default": "情侣(对方女/我男)", "options": ["情侣(对方女/我男)", "情侣(对方男/我女)", "长辈(爸爸)", "长辈(妈妈)", "朋友", "自定义"] },
+    { "key": "region", "title": "口音", "kind": "choice", "default": "南方口音", "options": ["南方口音", "北方口音"] },
+    { "key": "tone", "title": "语气", "kind": "choice", "default": "友好", "options": ["友好", "正式", "商务"] },
+    { "key": "pronoun", "title": "自定义：对方称呼 (anh/em/ba/con)", "kind": "text", "default": "em" },
+    { "key": "self", "title": "自定义：自称 (anh/em/ba/con)", "kind": "text", "default": "anh" },
+    { "key": "auto", "title": "剪贴板自动翻译", "kind": "switch", "default": true },
+    { "key": "direction", "title": "翻译方向", "kind": "choice", "default": "自动", "options": ["自动", "中→越", "越→中"] },
+    { "kind": "note", "title": "悬浮球：上=翻译，中=清空，下=设置（人称/续期/换新号）。重启 Zalo 后重新注入。" }
   ]
 }

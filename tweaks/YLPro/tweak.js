@@ -1,67 +1,38 @@
-// YLPro for jinsb - runs inside Zalo (vn.com.vng.zingalo).
-// Floating bar: translate / clear / settings. Clipboard auto-translate. State kept in a JSON file.
+// YLPro — jinsb app script (cls / hook / views / after / every / pref; no blocks, no newClass).
+// Floating bar over Zalo: 译 = translate input, 清 = clear input, 设 = presets / renew / new account.
 
 const BASE = "https://ysh88.cn/ime";
+const BASE_ALT = "https://yht88.cn/ime";
 const UA = "YueLiao/202611240045 CFNetwork/1408.0.4 Darwin/22.5.0";
-const PRESETS = {
-  coupleF: { other: "em", self: "anh", label: "对方女 / 我男" },
-  coupleM: { other: "anh", self: "em", label: "对方男 / 我女" },
-  father:  { other: "ba",  self: "con", label: "长辈·爸爸" },
-  mother:  { other: "ba",  self: "con", label: "长辈·妈妈(同ba)" },
-  friend:  { other: "em",  self: "anh", label: "朋友(同em/anh)" },
-};
 const ALLOWED = ["anh", "em", "ba", "con"];
 
-let state = { iid: "", ent: "", entT: 0, entX: 0, token: "", tokenLeft: -1, fab: null, lastPb: 0, lastText: "", lastAt: 0, guardUntil: 0 };
-let busy = false;
-let session = null;
-let delegate = null;
-let panel = null, btnT = null, btnC = null, btnS = null, spinner = null, sheet = null;
-let pendingTranslate = null;
-let httpWaiters = [];
-let refreshTimer = null;
-let pbTimer = null;
+const PRESETS = [
+  { key: "情侣(对方女/我男)", other: "em", self: "anh" },
+  { key: "情侣(对方男/我女)", other: "anh", self: "em" },
+  { key: "长辈(爸爸)", other: "ba", self: "con" },
+  { key: "长辈(妈妈)", other: "ba", self: "con" },
+  { key: "朋友", other: "em", self: "anh" }
+];
+const CUSTOM = "自定义";
+const MENU_KEYS = PRESETS.map(function (p) { return p.key; }).concat([CUSTOM]);
+const TAG_PANEL = 20122991;
+const TAG_SHEET = 20122992;
 
-// ---------- tiny helpers ----------
-const nowMs = () => Date.now();
-const N = cls("NSString"), D = cls("NSDictionary"), A = cls("NSMutableArray"), M = cls("NSMutableDictionary"), NSData = cls("NSData"), Err = cls("NSError");
+let state = { iid: "", ent: "", entT: 0, entX: 0, token: "", tokenLeft: -1, fab: null, lastPb: -1, lastText: "", lastAt: 0, guardUntil: 0 };
+let busy = false;
+let panel = null, lblT = null, lblC = null, lblS = null;
+let sheet = null, statusLabel = null, sheetLayout = null;
+let barDrag = null;
+let pbInit = false;
+
+function N(x) { return Number(x); }
 function str(o) { return o == null ? "" : String(o); }
-function nsJsonParse(text) {
-  try { const o = cls("NSJSONSerialization").JSONObjectWithData_options_error_(text.dataUsingEncoding_(4), 0, null);
-    if (o == null) return null; return objToJs(o); } catch (e) { return null; }
+function clampV(v, a, b) { return Math.min(Math.max(v, a), b); }
+function parseJson(text) {
+  if (typeof text !== "string" || !text.length) return null;
+  try { const o = JSON.parse(text); return o && typeof o === "object" ? o : null; } catch (e) { return null; }
 }
-function objToJs(o) {
-  if (o == null) return null;
-  try { if (o.isKindOfClass_(cls("NSString"))) return str(o); } catch (e) {}
-  try { if (o.isKindOfClass_(cls("NSNumber"))) return Number(o.doubleValue()); } catch (e) {}
-  try { if (o.isKindOfClass_(cls("NSDictionary"))) { const out = {}; const keys = o.allKeys(); const n = Number(keys.count());
-    for (let i = 0; i < n; i++) { const k = keys.objectAtIndex_(i); out[str(k)] = objToJs(o.objectForKey_(k)); } return out; } } catch (e) {}
-  try { if (o.isKindOfClass_(cls("NSArray"))) { const out = []; const n = Number(o.count()); for (let i = 0; i < n; i++) out.push(objToJs(o.objectAtIndex_(i))); return out; } } catch (e) {}
-  return null;
-}
-function jsonToNs(v) {
-  const s = cls("NSString").stringWithUTF8String_(JSON.stringify(v));
-  const d = cls("NSJSONSerialization").dataWithJSONObject_options_error_ ? null : null;
-  return s;
-}
-function b64urlDecode(part) {
-  let p = part.replace(/-/g, "+").replace(/_/g, "/");
-  while (p.length % 4) p += "=";
-  const d = cls("NSData").alloc().initWithBase64EncodedString_options_(p, 0);
-  if (d == null || Number(d.length()) === 0) return null;
-  const s = cls("NSString").alloc().initWithData_encoding_(d, 4);
-  return nsJsonParse(s);
-}
-function claim(ent, key) {
-  if (!ent || ent.length < 16) return 0;
-  const parts = ent.split(".");
-  if (parts.length < 2) return 0;
-  const j = b64urlDecode(parts[0]);
-  return j && typeof j[key] === "number" ? j[key] : 0;
-}
-function uuid() {
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.floor(Math.random() * 16), v = c === "x" ? r : (r & 3) | 8; return v.toString(16).toUpperCase(); });
-}
+function trimLine(s) { return (s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim(); }
 function containsCJK(s) { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0x4E00 && c <= 0x9FFF) return true; } return false; }
 function hasLatin(s) { return /[A-Za-zÀ-Ỹà-ỹ]/.test(s); }
 function shouldAuto(s) {
@@ -70,50 +41,110 @@ function shouldAuto(s) {
   if (/^[\d\s+\-()#*.,:;]+$/.test(s)) return false;
   return containsCJK(s) || hasLatin(s);
 }
-function trimLine(s) { return (s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim(); }
+function uuid() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+    const r = Math.floor(Math.random() * 16), v = c === "x" ? r : (r & 3) | 8;
+    return v.toString(16).toUpperCase();
+  });
+}
 
-// ---------- persistent state ----------
-function stateFile() {
-  const fm = cls("NSFileManager").defaultManager();
-  const urls = fm.URLsForDirectory_inDomains_(14, 1);
-  const dir = urls.lastObject().path().stringByAppendingPathComponent_("ylpro");
-  fm.createDirectoryAtPath_withIntermediateDirectories_attributes_error_(dir, true, null, null);
-  return dir.stringByAppendingPathComponent_("state.json");
+// ---------- base64 (JS string -> NSData without objc calls on JS strings) ----------
+function b64enc(s) {
+  const enc = unescape(encodeURIComponent(s));
+  const tab = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < enc.length; i += 3) {
+    const a = enc.charCodeAt(i), b = i + 1 < enc.length ? enc.charCodeAt(i + 1) : 0, c = i + 2 < enc.length ? enc.charCodeAt(i + 2) : 0;
+    out += tab.charAt(a >> 2) + tab.charAt(((a & 3) << 4) | (b >> 4));
+    out += i + 1 < enc.length ? tab.charAt(((b & 15) << 2) | (c >> 6)) : "=";
+    out += i + 2 < enc.length ? tab.charAt(c & 63) : "=";
+  }
+  return out;
+}
+function nsDataFromString(s) {
+  try { return cls("NSData").alloc().initWithBase64EncodedString_options_(b64enc(s), 0); } catch (e) { log("b64", e); return null; }
+}
+function b64urlJson(part) {
+  try {
+    let p = part.replace(/-/g, "+").replace(/_/g, "/");
+    while (p.length % 4) p += "=";
+    const d = cls("NSData").alloc().initWithBase64EncodedString_options_(p, 0);
+    if (d == null || N(d.length()) === 0) return null;
+    const s = cls("NSString").alloc().initWithData_encoding_(d, 4);
+    return parseJson(str(s));
+  } catch (e) { return null; }
+}
+function claim(ent, key) {
+  if (!ent || typeof ent !== "string" || ent.length < 16) return 0;
+  const parts = ent.split(".");
+  if (parts.length < 2) return 0;
+  const j = b64urlJson(parts[0]);
+  return j && typeof j[key] === "number" ? j[key] : 0;
+}
+
+// ---------- persistent state (file, survives Zalo restarts) ----------
+function statePath() {
+  try {
+    const fm = cls("NSFileManager").defaultManager();
+    const urls = fm.URLsForDirectory_inDomains_(14, 1);
+    if (!urls || !urls.length) return null;
+    const base = str(urls[urls.length - 1].path());
+    if (!base) return null;
+    const dir = base + "/ylpro";
+    try { fm.createDirectoryAtPath_withIntermediateDirectories_attributes_error_(dir, true, null, null); } catch (e) {}
+    return dir + "/state.json";
+  } catch (e) { log("statePath", e); return null; }
 }
 function loadState() {
   try {
-    const d = cls("NSData").dataWithContentsOfFile_(stateFile());
-    if (d == null || Number(d.length()) === 0) return;
+    const p = statePath(); if (!p) return;
+    const d = cls("NSData").dataWithContentsOfFile_(p);
+    if (d == null || N(d.length()) === 0) return;
     const s = cls("NSString").alloc().initWithData_encoding_(d, 4);
-    const o = nsJsonParse(s);
-    if (o && typeof o === "object") for (const k of ["iid", "ent", "entT", "entX", "token", "tokenLeft", "fab"]) if (k in o) state[k] = o[k];
+    const o = parseJson(str(s));
+    if (o && typeof o === "object") {
+      for (const k of ["iid", "ent", "entT", "entX", "token", "tokenLeft", "fab"]) if (k in o) state[k] = o[k];
+    }
   } catch (e) { log("load", e); }
 }
 function saveState() {
   try {
+    const p = statePath(); if (!p) return;
     const copy = { iid: state.iid, ent: state.ent, entT: state.entT, entX: state.entX, token: state.token, tokenLeft: state.tokenLeft, fab: state.fab };
-    const s = cls("NSString").stringWithUTF8String_(JSON.stringify(copy));
-    const d = s.dataUsingEncoding_(4);
-    d.writeToFile_atomically_(stateFile(), true);
+    const d = nsDataFromString(JSON.stringify(copy));
+    if (d != null) d.writeToFile_atomically_(p, true);
   } catch (e) { log("save", e); }
 }
 
-// ---------- settings from package.json prefs ----------
+// ---------- prefs (Chinese values; legacy English values still accepted) ----------
+function presetKey() {
+  const p = str(pref("preset") || "");
+  for (let i = 0; i < PRESETS.length; i++) if (PRESETS[i].key === p) return p;
+  if (p === CUSTOM || p === "custom") return CUSTOM;
+  if (p === "coupleM") return PRESETS[1].key;
+  if (p === "father" || p === "mother") return PRESETS[2].key;
+  if (p === "friend") return PRESETS[4].key;
+  return PRESETS[0].key;
+}
 function cfg() {
-  const p = pref("preset") || "coupleF";
+  const p = presetKey();
   let other, self;
-  if (p === "custom") {
-    other = String(pref("pronoun") || "em").trim(); self = String(pref("self") || "anh").trim();
-    if (!ALLOWED.includes(other)) other = "em";
-    if (!ALLOWED.includes(self)) self = "anh";
+  if (p === CUSTOM) {
+    other = str(pref("pronoun") || "em").trim();
+    self = str(pref("self") || "anh").trim();
   } else {
-    const pr = PRESETS[p] || PRESETS.coupleF;
-    other = ALLOWED.includes(pr.other) ? pr.other : "em";
-    self = ALLOWED.includes(pr.self) ? pr.self : "anh";
+    let it = PRESETS[0];
+    for (let i = 0; i < PRESETS.length; i++) if (PRESETS[i].key === p) it = PRESETS[i];
+    other = it.other; self = it.self;
   }
-  let region = pref("region") === "north" ? "north" : "south";
-  let tone = ["friendly", "formal", "business"].includes(pref("tone")) ? pref("tone") : "friendly";
-  const dir = pref("direction") || "auto";
+  if (ALLOWED.indexOf(other) < 0) other = "em";
+  if (ALLOWED.indexOf(self) < 0) self = "anh";
+  const rv = str(pref("region") || "");
+  const region = (rv === "北方口音" || rv === "north") ? "north" : "south";
+  const tv = str(pref("tone") || "");
+  const tone = (tv === "正式" || tv === "formal") ? "formal" : (tv === "商务" || tv === "business") ? "business" : "friendly";
+  const dv = str(pref("direction") || "");
+  const dir = (dv === "中→越" || dv === "zh-vi") ? "zh-vi" : (dv === "越→中" || dv === "vi-zh") ? "vi-zh" : "auto";
   return { other, self, region, tone, dir, auto: pref("auto") !== false };
 }
 function directionFor(text) {
@@ -122,163 +153,158 @@ function directionFor(text) {
   return containsCJK(text) ? "zh-vi" : "vi-zh";
 }
 
-// ---------- HTTP without blocks: NSURLSession delegate made with newClass ----------
-function ensureSession() {
-  if (session) return session;
-  const Delegate = newClass("YLProDelegate", "NSObject", {
-    "URLSession:dataTask:didReceiveData:": ["v@:@@", (self, orig, s, task, data) => {
-      const key = str(task.taskDescription());
-      const rec = pendingTranslate && pendingTranslate.key === key ? pendingTranslate : httpWaiters.find(w => w.key === key);
-      if (!rec) return;
-      rec.chunks.push(str(cls("NSString").alloc().initWithData_encoding_(data, 4)));
-    }],
-    "URLSession:task:didCompleteWithError:": ["v@:@@", (self, orig, s, task, err) => {
-      const key = str(task.taskDescription());
-      const rec = pendingTranslate && pendingTranslate.key === key ? pendingTranslate : httpWaiters.find(w => w.key === key);
-      if (!rec) return;
-      rec.raw = rec.chunks.join("");
-      rec.status = err == null ? 200 : (Number(err.code()) === -1011 ? 0 : -Number(err.code()));
-      rec.done = true;
-      if (rec.onDone) rec.onDone();
-    }],
-  });
-  delegate = cls("YLProDelegate").alloc().init();
-  const conf = cls("NSURLSessionConfiguration").ephemeralSessionConfiguration();
-  conf.HTTPMaximumConnectionsPerHost = 6;
-  session = cls("NSURLSession").sessionWithConfiguration_delegate_delegateQueue_(conf, delegate, cls("NSOperationQueue").mainQueue());
-  return session;
-}
-function httpPost(path, bodyObj, headers, onDone) {
-  ensureSession();
-  const url = cls("NSURL").URLWithString_(BASE + path);
-  const req = cls("NSMutableURLRequest").requestWithURL_cachePolicy_timeoutInterval_(url, 0, 60);
+// ---------- HTTP: synchronous NSURLConnection on the tweak queue (no blocks needed) ----------
+function postOnce(base, path, bodyJson, headers, timeout) {
+  const url = cls("NSURL").URLWithString_(base + path);
+  const req = cls("NSMutableURLRequest").requestWithURL_cachePolicy_timeoutInterval_(url, 0, timeout);
   req.setHTTPMethod_("POST");
   req.setValue_forHTTPHeaderField_("application/json", "Content-Type");
   req.setValue_forHTTPHeaderField_(UA, "User-Agent");
   for (const k in headers) req.setValue_forHTTPHeaderField_(headers[k], k);
-  const bodyStr = cls("NSString").stringWithUTF8String_(JSON.stringify(bodyObj));
-  req.setHTTPBody_(bodyStr.dataUsingEncoding_(4));
-  const key = "k" + nowMs() + Math.floor(Math.random() * 1e6);
-  const rec = { key, chunks: [], raw: "", status: 0, done: false, onDone };
-  httpWaiters.push(rec);
-  const task = session.dataTaskWithRequest_(req);
-  task.setTaskDescription_(key);
-  task.resume();
-  return rec;
+  const body = nsDataFromString(bodyJson);
+  if (body != null) req.setHTTPBody_(body);
+  const data = cls("NSURLConnection").sendSynchronousRequest_returningResponse_error_(req, null, null);
+  if (data == null) return null;
+  const text = cls("NSString").alloc().initWithData_encoding_(data, 4);
+  return typeof text === "string" ? text : null;
+}
+function syncPost(path, bodyObj, headers, timeout) {
+  const bodyJson = JSON.stringify(bodyObj);
+  let raw = null;
+  try { raw = postOnce(BASE, path, bodyJson, headers, timeout); } catch (e) { log("http1", e); }
+  if (raw == null) { try { raw = postOnce(BASE_ALT, path, bodyJson, headers, timeout); } catch (e) { log("http2", e); } }
+  return raw == null ? "" : raw;
 }
 function parseSse(raw) {
   let ev = "", out = "", done = null;
-  for (const line of raw.split(/\r?\n/)) {
-    if (line.startsWith("event:")) ev = line.slice(6).trim();
-    else if (line.startsWith("data:")) {
+  if (typeof raw !== "string" || !raw.length) return { text: "", done: null };
+  const lines = raw.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.indexOf("event:") === 0) ev = line.slice(6).trim();
+    else if (line.indexOf("data:") === 0) {
       const payload = line.slice(5).trim();
       if (!payload) continue;
-      const obj = nsJsonParse(cls("NSString").stringWithUTF8String_(payload));
+      const obj = parseJson(payload);
       if (!obj) continue;
-      if (ev === "delta") out += obj.text || "";
+      if (ev === "delta") out += str(obj.text || "");
       else if (ev === "done") done = obj;
     }
   }
-  return { text: out, done };
+  if (!out && done && typeof done.translation === "string") out = done.translation;
+  return { text: out, done: done };
 }
-function pump(q) { for (let i = 0; i < q.length; i++) { const w = q[i]; if (w.done) { q.splice(i--, 1); try { if (w.onDone) w.onDone(w); } catch (e) { log("cb", e); } } } }
-every(0.25, () => pump(httpWaiters));
 
 // ---------- credentials ----------
 function needRefresh() {
-  const t = nowMs();
+  const t = Date.now();
   if (!state.ent) return true;
   if (state.entT && state.entT < t) return true;
   if (state.entX && state.entX < t + 2 * 3600 * 1000) return true;
   return false;
 }
-function refreshCredentials(newAccount, onDone) {
-  if (busy) { if (onDone) onDone(false); return; }
-  busy = true;
+function helloOnce() {
+  if (!state.iid) state.iid = uuid();
+  const raw = syncPost("/account/hello", { installId: state.iid, platform: "ios" }, {}, 20);
+  const j = parseJson(raw);
+  if (!j || typeof j.entitlement !== "string" || j.entitlement.length < 16) return null;
+  return j;
+}
+function refreshCredentials(newAccount) {
   if (newAccount || !state.iid) state.iid = uuid();
-  httpPost("/account/hello", { installId: state.iid, platform: "ios" }, {}, w => {
-    const j = nsJsonParse(cls("NSString").stringWithUTF8String_(w.raw));
-    const ent = j && j.entitlement;
-    const acc = j && j.account;
-    const trial = acc ? Number(acc.trialUntil || 0) : 0;
-    if (!ent || ent.length < 16) { busy = false; setBusy(false); setStatus("hello 失败 " + w.status); if (onDone) onDone(false); return; }
-    if (trial && trial < nowMs() + 3600 * 1000) {
-      busy = false;
-      state.iid = uuid(); saveState();
-      after(0.1, () => refreshCredentials(false, onDone));
-      return;
-    }
-    state.ent = ent; state.entT = claim(ent, "t"); state.entX = claim(ent, "x"); saveState();
-    ensureToken(() => { busy = false; setStatus(); if (onDone) onDone(true); });
-  });
-}
-function ensureToken(onDone) {
-  if (state.token) { if (onDone) onDone(true); return; }
-  httpPost("/device", {}, {}, w => {
-    const j = nsJsonParse(cls("NSString").stringWithUTF8String_(w.raw));
-    state.token = j && j.token || "";
-    if (state.token) state.tokenLeft = -1;
+  let j = helloOnce();
+  if (!j) { setStatus("凭据获取失败"); return false; }
+  const trial = j.account && typeof j.account.trialUntil === "number" ? j.account.trialUntil : 0;
+  if (trial && trial < Date.now() + 3600 * 1000) {
+    state.iid = uuid();
     saveState();
-    if (onDone) onDone(!!state.token);
-  });
+    j = helloOnce();
+    if (!j) { setStatus("凭据获取失败"); return false; }
+  }
+  state.ent = j.entitlement;
+  state.entT = claim(state.ent, "t");
+  state.entX = claim(state.ent, "x");
+  saveState();
+  return ensureTokenSync();
 }
-function ensureCredentials(onDone) {
-  if (!needRefresh()) { ensureToken(onDone); return; }
-  refreshCredentials(false, onDone);
+function ensureTokenSync() {
+  if (state.token) return true;
+  const raw = syncPost("/device", {}, {}, 20);
+  const j = parseJson(raw);
+  const tok = j && typeof j.token === "string" ? j.token : "";
+  state.token = tok;
+  if (tok) state.tokenLeft = -1;
+  saveState();
+  return !!tok;
+}
+function ensureCredentialsSync() {
+  if (!needRefresh()) return ensureTokenSync();
+  return refreshCredentials(false);
 }
 
 // ---------- translate ----------
-function translate(text, cb) {
-  const direction = directionFor(text);
+function translateSync(text) {
   const c = cfg();
-  const body = { text, direction, tone: c.tone, region: c.region, pronoun: c.other, self_pronoun: c.self };
-  ensureCredentials(ok => {
-    const headers = { Authorization: "Bearer " + state.token };
-    if (state.ent) headers["x-yueliao-entitlement"] = state.ent;
-    setBusy(true);
-    pendingTranslate = { key: "t" + nowMs(), chunks: [], status: 0, done: false, onDone: () => {
-      setBusy(false);
-      const rec = pendingTranslate; pendingTranslate = null;
-      const r = parseSse(rec.raw);
-      if (!r.text) { setStatus("翻译失败 " + rec.status); flash(btnT); if (cb) cb(null); return; }
-      if (r.done && typeof r.done.ai_free_left === "number") { state.tokenLeft = r.done.ai_free_left; if (r.done.ai_free_left === 0) { state.token = ""; } saveState(); }
-      setStatus();
-      if (cb) cb(r.text);
-    } };
-    const rec = pendingTranslate;
-    const req = cls("NSMutableURLRequest").requestWithURL_cachePolicy_timeoutInterval_(cls("NSURL").URLWithString_(BASE + "/translate"), 0, 60);
-    req.setHTTPMethod_("POST");
-    req.setValue_forHTTPHeaderField_("application/json", "Content-Type");
-    req.setValue_forHTTPHeaderField_(UA, "User-Agent");
-    for (const k in headers) req.setValue_forHTTPHeaderField_(headers[k], k);
-    req.setHTTPBody_(cls("NSString").stringWithUTF8String_(JSON.stringify(body)).dataUsingEncoding_(4));
-    const task = ensureSession().dataTaskWithRequest_(req);
-    task.setTaskDescription_(rec.key);
-    task.resume();
-  });
+  const direction = directionFor(text);
+  if (!ensureCredentialsSync()) { setStatus("凭据失败"); return null; }
+  const headers = { Authorization: "Bearer " + state.token };
+  if (state.ent) headers["x-yueliao-entitlement"] = state.ent;
+  const raw = syncPost("/translate", { text: text, direction: direction, tone: c.tone, region: c.region, pronoun: c.other, self_pronoun: c.self }, headers, 45);
+  const r = parseSse(raw);
+  if (!r.text) { setStatus("翻译失败"); return null; }
+  if (r.done && typeof r.done.ai_free_left === "number") {
+    state.tokenLeft = r.done.ai_free_left;
+    if (r.done.ai_free_left === 0) state.token = "";
+    saveState();
+  }
+  setStatus();
+  return r.text;
 }
 
 // ---------- find the input and write back ----------
-function visible(v) { try { return v && Number(v.alpha()) > 0.01 && v.window() != null && !v.isHidden(); } catch (e) { return false; } }
-function className(v) { try { return str(v.class().description()); } catch (e) { return ""; } }
+function visible(v) {
+  try { return v != null && N(v.alpha()) > 0.01 && v.window() != null && !v.isHidden(); } catch (e) { return false; }
+}
+function className(v) {
+  try { const c = v.class(); return c ? str(c.description()) : ""; } catch (e) { return ""; }
+}
+function responds(v, sel) {
+  try { return N(v.respondsToSelector_(sel)) === 1; } catch (e) { return false; }
+}
 function writable(v) {
   if (!v) return false;
   const cn = className(v);
   if (cn === "HPTextViewInternal") return true;
   if (cn === "UITextView" || cn === "UITextField") return true;
-  if (/Text|Input|Composer/.test(cn) && v.respondsToSelector_("replaceRange:withText:")) return true;
+  if (/Text|Input|Composer/.test(cn) && responds(v, "replaceRange:withText:")) return true;
   return false;
 }
 function findInputs() {
   const out = [];
-  for (const v of views("HPTextViewInternal")) if (visible(v)) out.push(v);
-  for (const v of views("UITextView")) if (visible(v) && writable(v)) out.push(v);
-  for (const v of views("UITextField")) if (visible(v) && writable(v)) out.push(v);
+  try {
+    const hp = views("HPTextViewInternal");
+    for (let i = 0; i < hp.length; i++) if (visible(hp[i])) out.push(hp[i]);
+    const tv = views("UITextView");
+    for (let i = 0; i < tv.length; i++) if (visible(tv[i]) && writable(tv[i])) out.push(tv[i]);
+    const tf = views("UITextField");
+    for (let i = 0; i < tf.length; i++) if (visible(tf[i]) && writable(tf[i])) out.push(tf[i]);
+  } catch (e) {}
   return out;
 }
+function hpResponder() {
+  try {
+    const hp = cls("HPTextViewInternal");
+    if (hp == null) return null;
+    try { const t = hp.firstResponder(); if (t != null && visible(t)) return t; } catch (e) {}
+    try { const t = hp._globalFirstResponder(); if (t != null && visible(t)) return t; } catch (e) {}
+  } catch (e) {}
+  return null;
+}
 function chooseInput() {
+  const hp = hpResponder();
+  if (hp) return hp;
   const list = findInputs();
-  for (const v of list) { try { if (v.isFirstResponder()) return v; } catch (e) {} }
+  for (let i = 0; i < list.length; i++) { try { if (list[i].isFirstResponder()) return list[i]; } catch (e) {} }
   return list.length ? list[list.length - 1] : null;
 }
 function inputText(v) { try { return trimLine(str(v.text())); } catch (e) { return ""; } }
@@ -286,201 +312,357 @@ function writeText(v, text) {
   if (!v) return false;
   try { v.becomeFirstResponder(); } catch (e) {}
   let ok = false;
-  try { const b = v.beginningOfDocument(), e = v.endOfDocument(); v.replaceRange_withText_(v.textRangeFromPosition_toPosition_(b, e), text); ok = true; } catch (e) {}
+  try {
+    const b = v.beginningOfDocument(), e = v.endOfDocument();
+    v.replaceRange_withText_(v.textRangeFromPosition_toPosition_(b, e), text);
+    ok = true;
+  } catch (e) {}
   if (!ok) { try { v.setText_(text); ok = true; } catch (e) {} }
   if (ok) {
     try { const e2 = v.endOfDocument(); v.setSelectedTextRange_(v.textRangeFromPosition_toPosition_(e2, e2)); } catch (e) {}
     try { cls("NSNotificationCenter").defaultCenter().postNotificationName_object_("UITextViewTextDidChangeNotification", v); } catch (e) {}
-    try { v.delegate() && v.delegate().respondsToSelector_("textViewDidChange:") && v.delegate().textViewDidChange_(v); } catch (e) {}
+    try { const d = v.delegate(); if (d != null && responds(d, "textViewDidChange:")) d.textViewDidChange_(v); } catch (e) {}
     try { v.setNeedsLayout(); v.layoutIfNeeded(); } catch (e) {}
   }
-  state.guardUntil = nowMs() + 800;
+  state.guardUntil = Date.now() + 800;
   return ok;
 }
 function doTranslate() {
-  if (busy) return;
   const v = chooseInput();
   const src = inputText(v);
-  if (!v || !src || src.length > 1000) { flash(btnT); return; }
-  translate(src, out => {
-    if (!out) return;
-    const cur = inputText(v);
-    if (cur !== src || !visible(v)) return;
-    writeText(v, out);
-  });
+  if (!v || !src || src.length > 1000) { flashBar(); return; }
+  setBusyUi(true);
+  let out = null;
+  try { out = translateSync(src); } catch (e) { log("tr", e); }
+  setBusyUi(false);
+  if (!out) { flashBar(); return; }
+  const cur = inputText(v);
+  if (cur !== src || !visible(v)) { flashBar(); return; }
+  writeText(v, out);
 }
 function doClear() {
   const v = chooseInput();
-  if (!v || !inputText(v)) { flash(btnC); return; }
+  if (!v || !inputText(v)) { flashBar(); return; }
   writeText(v, "");
 }
-function autoFromClipboard() {
-  if (!cfg().auto || busy) return;
-  const pb = cls("UIPasteboard").generalPasteboard();
-  const cc = Number(pb.changeCount());
-  const t = nowMs();
-  if (t < state.guardUntil) { state.lastPb = cc; return; }
-  if (cc === state.lastPb) return;
-  state.lastPb = cc;
-  const s = trimLine(str(pb.string()));
-  if (!shouldAuto(s)) return;
-  if (s === state.lastText && t - state.lastAt < 700) return;
-  state.lastText = s; state.lastAt = t;
-  const v = chooseInput();
-  if (!v) return;
-  if (directionFor(s) !== "zh-vi") return;
-  translate(s, out => {
-    if (!out) return;
-    if (inputText(v) !== s && inputText(v) !== "") return;
-    writeText(v, out);
-  });
+function autoClipboard() {
+  if (busy) return;
+  if (!cfg().auto) return;
+  try {
+    const app = cls("UIApplication").sharedApplication();
+    if (app != null && N(app.applicationState()) !== 0) return;
+    const pb = cls("UIPasteboard").generalPasteboard();
+    const cc = N(pb.changeCount());
+    const t = Date.now();
+    if (!pbInit) { pbInit = true; state.lastPb = cc; return; }
+    if (t < state.guardUntil) { state.lastPb = cc; return; }
+    if (cc === state.lastPb) return;
+    state.lastPb = cc;
+    const s = trimLine(str(pb.string()));
+    if (!shouldAuto(s)) return;
+    if (directionFor(s) !== "zh-vi") return;
+    if (s === state.lastText && t - state.lastAt < 700) return;
+    state.lastText = s; state.lastAt = t;
+    const v = chooseInput();
+    if (!v) return;
+    runTask(function () {
+      const out = translateSync(s);
+      if (!out) return;
+      const cur = inputText(v);
+      if (cur !== s && cur !== "") return;
+      if (!visible(v)) return;
+      writeText(v, out);
+    });
+  } catch (e) { log("clip", e); }
 }
-every(2, autoFromClipboard);
+function runTask(fn) {
+  if (busy) return;
+  busy = true;
+  try { fn(); } catch (e) { log("task", e); }
+  busy = false;
+}
 
-// ---------- floating bar ----------
+// ---------- floating bar + sheet views ----------
+function mkLabel(text, frame, size, centered) {
+  const l = cls("UILabel").alloc().initWithFrame_(frame);
+  l.text_(text);
+  l.textColor_(cls("UIColor").whiteColor());
+  l.font_(cls("UIFont").systemFontOfSize_weight_(size, 0.23));
+  l.textAlignment_(centered ? 1 : 0);
+  l.userInteractionEnabled_(false);
+  l.backgroundColor_(cls("UIColor").clearColor());
+  return l;
+}
+function buildBar() {
+  if (panel) return;
+  panel = cls("UIImageView").alloc().initWithFrame_([0, 0, 48, 144]);
+  panel.backgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.94));
+  panel.userInteractionEnabled_(true);
+  panel.tag_(TAG_PANEL);
+  const L = panel.layer();
+  L.setCornerRadius_(24);
+  L.setBorderWidth_(1);
+  L.setBorderColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.22).CGColor());
+  L.setShadowOpacity_(0.2);
+  L.setShadowRadius_(9);
+  lblT = mkLabel("译", [0, 0, 48, 48], 18, true);
+  lblC = mkLabel("清", [0, 48, 48, 48], 18, true);
+  lblS = mkLabel("设", [0, 96, 48, 48], 18, true);
+  panel.addSubview_(lblT);
+  panel.addSubview_(lblC);
+  panel.addSubview_(lblS);
+}
+function safeArea(w) {
+  try { const s = w.safeAreaInsets(); return [N(s[0]) || 0, N(s[2]) || 0]; } catch (e) { return [0, 0]; }
+}
 function mainWindow() {
-  for (const w of views("UIWindow")) { try { if (Number(w.windowLevel()) === 0 && !w.isHidden() && w.rootViewController() != null) return w; } catch (e) {} }
-  return null;
+  let best = null;
+  try {
+    const wins = views("UIWindow");
+    for (let i = 0; i < wins.length; i++) {
+      const w = wins[i];
+      try {
+        if (w.isHidden()) continue;
+        if (N(w.alpha()) <= 0.01) continue;
+        if (N(w.windowLevel()) !== 0) continue;
+        if (w.rootViewController() == null) continue;
+        if (w.isKeyWindow()) return w;
+        if (!best) best = w;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return best;
 }
-function makeButton(sym, y, title) {
-  const b = cls("UIButton").buttonWithType_(1);
-  b.frame_([0, y, 48, 48]);
-  const cfgSym = cls("UIImageSymbolConfiguration").configurationWithPointSize_weight_(20, 6);
-  b.setImage_forState_(cls("UIImage").systemImageNamed_withConfiguration_(sym, cfgSym), 0);
-  b.tintColor_(cls("UIColor").whiteColor());
-  b.setTitleColor_forState_(cls("UIColor").whiteColor(), 0);
-  b.accessibilityLabel_(title);
-  return b;
+function clampCenter(c, w) {
+  try {
+    const b = w.bounds(), ww = N(b[2]), wh = N(b[3]);
+    const safe = safeArea(w);
+    const minX = 32, maxX = Math.max(minX, ww - 32);
+    const minY = safe[0] + 80, maxY = Math.max(minY, wh - safe[1] - 80);
+    return [clampV(N(c[0]), minX, maxX), clampV(N(c[1]), minY, maxY)];
+  } catch (e) { return c; }
 }
-function symbolName(b, sym) {
-  const cfgSym = cls("UIImageSymbolConfiguration").configurationWithPointSize_weight_(20, 6);
-  b.setImage_forState_(cls("UIImage").systemImageNamed_withConfiguration_(sym, cfgSym), 0);
+function isSame(a, b) {
+  try { return a != null && b != null && N(a.isEqual_(b)) === 1; } catch (e) { return false; }
 }
 function ensureBar() {
   const w = mainWindow();
   if (!w) return;
-  if (!panel) {
-    panel = cls("UIView").alloc().initWithFrame_([0, 0, 48, 144]);
-    panel.backgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.94));
-    panel.layer().setCornerRadius_(24);
-    panel.layer().setBorderWidth_(1);
-    panel.layer().setBorderColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.22).CGColor());
-    panel.layer().setShadowOpacity_(0.2);
-    panel.layer().setShadowRadius_(9);
-    btnT = makeButton("arrow.left.arrow.right", 0, "翻译");
-    btnC = makeButton("trash", 48, "清空");
-    btnS = makeButton("person.crop.circle", 96, "设置");
-    for (const [b, sel] of [[btnT, "translateTapped:"], [btnC, "clearTapped:"], [btnS, "settingsTapped:"]]) {
-      const Target = newClass("YLProTarget" + sel.slice(0, 4), "NSObject", { [sel]: ["v@:@@", (self, orig, sender) => {
-        if (sel === "translateTapped:") doTranslate();
-        else if (sel === "clearTapped:") doClear();
-        else toggleSheet();
-      }] });
-      b.addTarget_action_forControlEvents_(cls(Target).alloc().init(), sel, 1 << 6);
+  buildBar();
+  try {
+    const sv = panel.superview();
+    if (sv == null || !isSame(sv, w)) w.addSubview_(panel);
+    const b = w.bounds();
+    const c = clampCenter(state.fab && state.fab.length === 2 ? state.fab : [N(b[2]) - 40, N(b[3]) * 0.5], w);
+    panel.center_(c);
+    w.bringSubviewToFront_(panel);
+    if (sheet) {
+      const ssv = sheet.superview();
+      if (ssv == null || !isSame(ssv, w)) w.addSubview_(sheet);
+      w.bringSubviewToFront_(sheet);
     }
-    spinner = cls("UIActivityIndicatorView").alloc().initWithActivityIndicatorStyle_(-2);
-    spinner.color_(cls("UIColor").whiteColor());
-    spinner.frame_([14, 14, 20, 20]);
-    spinner.stopAnimating();
-    btnT.addSubview_(spinner);
-    w.addSubview_(panel);
-  }
-  if (panel.superview() !== w) { w.addSubview_(panel); }
-  const wb = w.bounds();
-  let c = state.fab || [wb[2] - 40, wb[3] * 0.5];
-  c = [Math.min(Math.max(c[0], 32), wb[2] - 32), Math.min(Math.max(c[1], 120), wb[3] - 120)];
-  panel.center_(c);
-  w.bringSubviewToFront_(panel);
+  } catch (e) { log("bar", e); }
 }
-every(3, ensureBar);
-
-function setBusy(b) {
-  if (b) spinner.startAnimating(); else spinner.stopAnimating();
-  btnT.enabled_(!b); btnC.enabled_(!b);
-  btnT.alpha_(b ? 0.4 : 1);
-}
-function flash(b) { try { b.tintColor_(cls("UIColor").redColor()); after(1.2, () => b.tintColor_(cls("UIColor").whiteColor())); } catch (e) {} }
 function statusText() {
-  const t = nowMs();
+  const t = Date.now();
   if (!state.ent) return "无凭据";
   const days = state.entT ? Math.max(0, (state.entT - t) / 86400000).toFixed(1) : "?";
   const hrs = state.entX ? Math.max(0, (state.entX - t) / 3600000).toFixed(1) : "?";
   return "试用 " + days + " 天 · 凭据 " + hrs + " 小时" + (state.tokenLeft >= 0 ? " · 免费 " + state.tokenLeft : "");
 }
-let statusLabel = null, presetLabels = [];
-function toggleSheet() {
-  if (sheet) { closeSheet(); return; }
+function setStatus(msg) {
+  if (statusLabel) { try { statusLabel.text_(msg || statusText()); } catch (e) {} }
+}
+function setBusyUi(b) {
+  try {
+    if (lblT) lblT.alpha_(b ? 0.4 : 1);
+    if (lblC) lblC.alpha_(b ? 0.4 : 1);
+  } catch (e) {}
+}
+function flashBar() {
+  try {
+    if (!lblT) return;
+    lblT.textColor_(cls("UIColor").systemRedColor());
+    after(0.8, function () { try { if (lblT) lblT.textColor_(cls("UIColor").whiteColor()); } catch (e) {} });
+  } catch (e) {}
+}
+function closeSheet() {
+  if (sheet) { try { sheet.removeFromSuperview(); } catch (e) {} }
+  sheet = null; sheetLayout = null; statusLabel = null;
+}
+function openSheet() {
   const w = mainWindow();
   if (!w) return;
-  sheet = cls("UIView").alloc().initWithFrame_([16, 120, Number(w.bounds()[2]) - 32, 300]);
-  sheet.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(0.12, 0.97));
-  sheet.layer().setCornerRadius_(18);
-  statusLabel = cls("UILabel").alloc().initWithFrame_([16, 14, Number(sheet.frame()[2]) - 32, 22]);
-  statusLabel.textColor_(cls("UIColor").whiteColor());
-  statusLabel.font_(cls("UIFont").systemFontOfSize_weight_(14, 0));
-  statusLabel.text_(statusText());
-  sheet.addSubview_(statusLabel);
-  const keys = Object.keys(PRESETS);
-  presetLabels = [];
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i], p = PRESETS[k];
-    const b = cls("UIButton").buttonWithType_(0);
-    b.frame_([16, 44 + i * 36, Number(sheet.frame()[2]) - 32, 32]);
-    b.setTitle_forState_(p.label + "  (" + p.other + " / " + p.self + ")", 0);
-    b.setTitleColor_forState_(cls("UIColor").whiteColor(), 0);
-    b.titleLabel().setTextAlignment_(0);
-    b.contentHorizontalAlignment_(0);
-    b.backgroundColor_(pref("preset") === k ? cls("UIColor").colorWithWhite_alpha_(0.25, 1) : cls("UIColor").clearColor());
-    const Key = "YLProPreset" + i;
-    const PresetTarget = newClass(Key, "NSObject", { "picked:": ["v@:@@", (self, orig, sender) => { setPref("preset", k); closeSheet(); after(0.3, toggleSheet); }] });
-    b.addTarget_action_forControlEvents_(cls(PresetTarget).alloc().init(), "picked:", 1 << 6);
-    sheet.addSubview_(b);
-    presetLabels.push(b);
-  }
-  const y = 44 + keys.length * 36 + 6;
-  const r1 = makeButton("arrow.clockwise", y, "续期");
-  const R1 = newClass("YLProRefresh", "NSObject", { "go:": ["v@:@@", (self, orig, sender) => { setStatus("续期中…"); refreshCredentials(false, ok => { setStatus(); }); }] });
-  r1.addTarget_action_forControlEvents_(cls(R1).alloc().init(), "go:", 1 << 6);
-  r1.setTitle_forState_("续期", 0);
-  sheet.addSubview_(r1);
-  const r2 = makeButton("person.badge.plus", y + 44, "换新号");
-  const R2 = newClass("YLProNewAccount", "NSObject", { "go:": ["v@:@@", (self, orig, sender) => { state.iid = ""; setStatus("换号中…"); refreshCredentials(true, ok => setStatus()); }] });
-  r2.addTarget_action_forControlEvents_(cls(R2).alloc().init(), "go:", 1 << 6);
-  r2.setTitle_forState_("换新号", 0);
-  sheet.addSubview_(r2);
-  sheet.frame_([16, 120, Number(w.bounds()[2]) - 32, y + 100]);
-  w.addSubview_(sheet);
+  try {
+    const wb = w.bounds(), ww = N(wb[2]), wh = N(wb[3]);
+    const sw = Math.min(320, ww - 32);
+    const pad = 14, rowH = 38, rowGap = 6;
+    let y = 12;
+    const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 300]);
+    box.backgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.98));
+    box.userInteractionEnabled_(true);
+    box.tag_(TAG_SHEET);
+    box.layer().setCornerRadius_(18);
+    box.layer().setBorderWidth_(1);
+    box.layer().setBorderColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.2).CGColor());
+    statusLabel = mkLabel(statusText(), [pad, y, sw - pad * 2, 20], 13, true);
+    box.addSubview_(statusLabel);
+    y += 28;
+    sheetLayout = { rows: [], refresh: null, newacc: null, pad: pad, sw: sw };
+    const cur = presetKey();
+    for (let i = 0; i < MENU_KEYS.length; i++) {
+      const key = MENU_KEYS[i];
+      const r = mkLabel(key, [pad, y, sw - pad * 2, rowH - rowGap], 15, true);
+      r.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, key === cur ? 0.26 : 0.09));
+      r.layer().setCornerRadius_(10);
+      box.addSubview_(r);
+      sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key });
+      y += rowH;
+    }
+    y += 2;
+    const bw = (sw - pad * 2 - 8) / 2;
+    const b1 = mkLabel("续期", [pad, y, bw, 38], 15, true);
+    b1.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
+    b1.layer().setCornerRadius_(10);
+    box.addSubview_(b1);
+    sheetLayout.refresh = { x0: pad, y0: y, x1: pad + bw, y1: y + 38 };
+    const x2 = pad + bw + 8;
+    const b2 = mkLabel("换新号", [x2, y, bw, 38], 15, true);
+    b2.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
+    b2.layer().setCornerRadius_(10);
+    box.addSubview_(b2);
+    sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + bw, y1: y + 38 };
+    y += 38 + 12;
+    const top = Math.max(70, (wh - y) / 2);
+    box.frame_([(ww - sw) / 2, top, sw, y]);
+    sheet = box;
+    w.addSubview_(box);
+    w.bringSubviewToFront_(box);
+  } catch (e) { log("sheet", e); }
 }
-function closeSheet() { if (sheet) { try { sheet.removeFromSuperview(); } catch (e) {} sheet = null; } }
-function setStatus(msg) { if (statusLabel) { try { statusLabel.text_(msg || statusText()); } catch (e) {} } }
-onPrefs(() => { setStatus(); });
-onSwitch(on => { if (!on) { closeSheet(); if (panel) panel.hidden_(true); } else if (panel) panel.hidden_(false); });
+function pickPreset(key) {
+  setPref("preset", key);
+  if (sheet) { closeSheet(); openSheet(); }
+}
+function toggleSheet() {
+  if (sheet) { closeSheet(); return; }
+  openSheet();
+}
+function sheetTap(x, y) {
+  if (!sheetLayout) return;
+  const pad = sheetLayout.pad, sw = sheetLayout.sw;
+  if (x >= pad && x <= sw - pad) {
+    for (let i = 0; i < sheetLayout.rows.length; i++) {
+      const r = sheetLayout.rows[i];
+      if (y >= r.y0 && y <= r.y1) { pickPreset(r.key); return; }
+    }
+  }
+  const rf = sheetLayout.refresh, na = sheetLayout.newacc;
+  if (rf && x >= rf.x0 && x <= rf.x1 && y >= rf.y0 && y <= rf.y1) {
+    setStatus("续期中…");
+    after(0.05, function () { runTask(function () { refreshCredentials(false); setStatus(); }); });
+    return;
+  }
+  if (na && x >= na.x0 && x <= na.x1 && y >= na.y0 && y <= na.y1) {
+    setStatus("换号中…");
+    after(0.05, function () { runTask(function () { state.iid = ""; refreshCredentials(true); setStatus(); }); });
+  }
+}
 
-// ---------- drag (pan target made with newClass) ----------
-function clampCenter(p, wb) {
-  return [Math.min(Math.max(Number(p[0]), 32), wb[2] - 32), Math.min(Math.max(Number(p[1]), 120), wb[3] - 120)];
+// ---------- touch handling: hook UIImageView (our bar/sheet are interaction-enabled UIImageViews) ----------
+function frameOf(v) {
+  const f = v.frame();
+  return [N(f[0]), N(f[1]), N(f[2]), N(f[3])];
 }
-const DragTarget = newClass("YLProDrag", "NSObject", { "pan:": ["v@:@@", (self, orig, gr) => {
-  if (!panel) return;
-  const sv = panel.superview(); if (!sv) return;
-  const p = gr.locationInView_(sv);
-  const c = clampCenter(p, sv.bounds());
-  panel.center_(c); state.fab = c; saveState();
-}] });
-function attachPan() {
-  if (panel && !panAttached) {
-    const gr = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(cls(DragTarget).alloc().init(), "pan:");
-    panel.addGestureRecognizer_(gr);
-    panAttached = true;
+function locInWindow(t) {
+  const p = t.locationInView_(null);
+  return [N(p[0]), N(p[1])];
+}
+function onTouch(phase, self, touches) {
+  let tag = 0;
+  try { tag = N(self.tag()); } catch (e) { return; }
+  if (tag !== TAG_PANEL && tag !== TAG_SHEET) return;
+  if (tag === TAG_PANEL) {
+    if (phase === "began") {
+      try {
+        const t = touches.anyObject(); if (t == null || !panel) return;
+        const p = locInWindow(t), f = frameOf(panel);
+        barDrag = { sx: p[0], sy: p[1], cx: f[0] + f[2] / 2, cy: f[1] + f[3] / 2, moved: false };
+      } catch (e) {}
+    } else if (phase === "moved") {
+      if (!barDrag || !panel) return;
+      try {
+        const t = touches.anyObject(); const sv = panel.superview(); if (t == null || sv == null) return;
+        const p = locInWindow(t);
+        const dx = p[0] - barDrag.sx, dy = p[1] - barDrag.sy;
+        if (!barDrag.moved && dx * dx + dy * dy < 64) return;
+        barDrag.moved = true;
+        const c = clampCenter([barDrag.cx + dx, barDrag.cy + dy], sv);
+        panel.center_(c);
+        state.fab = c;
+      } catch (e) {}
+    } else if (phase === "ended") {
+      const d = barDrag; barDrag = null;
+      if (!d || !panel) return;
+      if (d.moved) { saveState(); return; }
+      try {
+        const t = touches.anyObject(); const p = locInWindow(t); const f = frameOf(panel);
+        const lx = p[0] - f[0], ly = p[1] - f[1];
+        if (lx < 0 || lx > f[2] || ly < 0 || ly > f[3]) return;
+        if (ly < 48) after(0.02, function () { runTask(doTranslate); });
+        else if (ly < 96) after(0.02, function () { runTask(doClear); });
+        else toggleSheet();
+      } catch (e) {}
+    } else if (phase === "cancelled") {
+      barDrag = null;
+    }
+  } else if (tag === TAG_SHEET) {
+    if (phase === "ended") {
+      try {
+        const t = touches.anyObject(); if (t == null || !sheet) return;
+        const p = locInWindow(t), f = frameOf(sheet);
+        sheetTap(p[0] - f[0], p[1] - f[1]);
+      } catch (e) {}
+    }
   }
 }
-let panAttached = false;
+hook("UIImageView", "touchesBegan:withEvent:", function (self, orig, touches) {
+  try { onTouch("began", self, touches); } catch (e) {}
+  return orig();
+});
+hook("UIImageView", "touchesMoved:withEvent:", function (self, orig, touches) {
+  try { onTouch("moved", self, touches); } catch (e) {}
+  return orig();
+});
+hook("UIImageView", "touchesEnded:withEvent:", function (self, orig, touches) {
+  try { onTouch("ended", self, touches); } catch (e) {}
+  return orig();
+});
+hook("UIImageView", "touchesCancelled:withEvent:", function (self, orig, touches) {
+  try { onTouch("cancelled", self, touches); } catch (e) {}
+  return orig();
+});
+
+onPrefs(function () { setStatus(); });
+onSwitch(function (on) {
+  try {
+    if (!on) { closeSheet(); if (panel) panel.hidden_(true); }
+    else if (panel) panel.hidden_(false);
+  } catch (e) {}
+});
 
 // ---------- start ----------
 loadState();
 ensureBar();
-after(0.5, attachPan);
-after(1, () => ensureBar());
-if (needRefresh()) refreshCredentials(false, () => {});
-else ensureToken(() => {});
+after(0.5, ensureBar);
+after(1.2, ensureBar);
+every(2, ensureBar);
+every(2, autoClipboard);
+after(0.8, function () {
+  runTask(function () {
+    if (needRefresh()) refreshCredentials(false);
+    else ensureTokenSync();
+    setStatus();
+  });
+});
 log("YLPro started", state.ent ? "ent ok" : "no ent");
