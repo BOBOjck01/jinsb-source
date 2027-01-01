@@ -17,6 +17,7 @@ const CUSTOM = "自定义";
 const MENU_KEYS = PRESETS.map(function (p) { return p.key; }).concat([CUSTOM]);
 const TAG_PANEL = 20122991;
 const TAG_SHEET = 20122992;
+const TAG_SCRIM = 20122993;
 // Visual constants. Only APIs already proven on device are used here:
 // initWithFrame_ / setBackgroundColor_ / setUserInteractionEnabled_ / setTag_ / addSubview_ /
 // layer() + setCornerRadius_ + setBorderWidth_ + setBorderColor_ + setShadowOpacity_ + setShadowRadius_ /
@@ -28,13 +29,19 @@ const SEP_Y = [55, 107];
 const BAND_TR = 58, BAND_CL = 110;
 const ACCENT = [0.0, 0.45, 1.0];
 const PANEL_BG = [0.06, 0.10, 0.18, 0.92];
+// One type size and one corner radius for every pill in the sheet (list rows and footer buttons alike).
+const ROW_FONT = 14.5, ROW_R = 12;
 
-let state = { iid: "", ent: "", entT: 0, entX: 0, token: "", tokenLeft: -1, fab: null, lastPb: -1, lastText: "", lastAt: 0, guardUntil: 0 };
+let state = { iid: "", ent: "", entT: 0, entX: 0, token: "", tokenLeft: -1, fab: null, lastPb: -1, lastText: "", lastAt: 0, guardUntil: 0, lastErr: "", lastErrAt: 0 };
 let busy = false;
 let panel = null, lblT = null, lblC = null, lblS = null;
-let sheet = null, statusLabel = null, sheetLayout = null;
+let sheet = null, statusLabel = null, sheetLayout = null, scrim = null;
 let barDrag = null;
 let pbInit = false;
+let barBaseText = "译";      // label text when idle, so the busy state can be restored
+let barHintTimer = 0;
+let lastTapAt = 0;
+const TAP_GAP_MS = 1200;     // ignore a second tap while a translate is still in flight
 
 function N(x) { return Number(x); }
 function str(o) { return o == null ? "" : String(o); }
@@ -114,14 +121,14 @@ function loadState() {
     const s = cls("NSString").alloc().initWithData_encoding_(d, 4);
     const o = parseJson(str(s));
     if (o && typeof o === "object") {
-      for (const k of ["iid", "ent", "entT", "entX", "token", "tokenLeft", "fab"]) if (k in o) state[k] = o[k];
+      for (const k of ["iid", "ent", "entT", "entX", "token", "tokenLeft", "fab", "lastErr", "lastErrAt"]) if (k in o) state[k] = o[k];
     }
   } catch (e) { log("load", e); }
 }
 function saveState() {
   try {
     const p = statePath(); if (!p) return;
-    const copy = { iid: state.iid, ent: state.ent, entT: state.entT, entX: state.entX, token: state.token, tokenLeft: state.tokenLeft, fab: state.fab };
+    const copy = { iid: state.iid, ent: state.ent, entT: state.entT, entX: state.entX, token: state.token, tokenLeft: state.tokenLeft, fab: state.fab, lastErr: state.lastErr, lastErrAt: state.lastErrAt };
     const d = nsDataFromString(JSON.stringify(copy));
     if (d != null) d.writeToFile_atomically_(p, true);
   } catch (e) { log("save", e); }
@@ -224,13 +231,13 @@ function helloOnce() {
 function refreshCredentials(newAccount) {
   if (newAccount || !state.iid) state.iid = uuid();
   let j = helloOnce();
-  if (!j) { setStatus("凭据获取失败"); return false; }
+  if (!j) return !!fail("凭据获取失败：服务器没返回 entitle");
   const trial = j.account && typeof j.account.trialUntil === "number" ? j.account.trialUntil : 0;
   if (trial && trial < Date.now() + 3600 * 1000) {
     state.iid = uuid();
     saveState();
     j = helloOnce();
-    if (!j) { setStatus("凭据获取失败"); return false; }
+    if (!j) return !!fail("凭据获取失败：换号后仍无 entitle");
   }
   state.ent = j.entitlement;
   state.entT = claim(state.ent, "t");
@@ -257,17 +264,18 @@ function ensureCredentialsSync() {
 function translateSync(text) {
   const c = cfg();
   const direction = directionFor(text);
-  if (!ensureCredentialsSync()) { setStatus("凭据失败"); return null; }
+  if (!ensureCredentialsSync()) return fail("凭据失败：拿不到 token");
   const headers = { Authorization: "Bearer " + state.token };
   if (state.ent) headers["x-yueliao-entitlement"] = state.ent;
   const raw = syncPost("/translate", { text: text, direction: direction, tone: c.tone, region: c.region, pronoun: c.other, self_pronoun: c.self }, headers, 45);
   const r = parseSse(raw);
-  if (!r.text) { setStatus("翻译失败"); return null; }
+  if (!r.text) return fail("翻译失败：返回没有内容");
   if (r.done && typeof r.done.ai_free_left === "number") {
     state.tokenLeft = r.done.ai_free_left;
     if (r.done.ai_free_left === 0) state.token = "";
     saveState();
   }
+  state.lastErr = "";
   setStatus();
   return r.text;
 }
@@ -339,17 +347,24 @@ function writeText(v, text) {
   return ok;
 }
 function doTranslate() {
+  const t = Date.now();
+  if (t - lastTapAt < TAP_GAP_MS) return;      // one tap per request: the call blocks 1.2-1.4 s
   const v = chooseInput();
   const src = inputText(v);
-  if (!v || !src || src.length > 1000) { flashBar(); return; }
+  if (!v) { hintBar("?", 1200, cls("UIColor").systemRedColor()); return; }
+  if (!src) { hintBar("?", 1200, cls("UIColor").systemRedColor()); return; }
+  if (src.length > 1000) { fail("原文太长（上限 1000 字）"); return; }
+  lastTapAt = t;
   setBusyUi(true);
-  let out = null;
-  try { out = translateSync(src); } catch (e) { log("tr", e); }
+  let out = null, err = null;
+  try { out = translateSync(src); } catch (e) { err = e; log("tr", e); }
   setBusyUi(false);
+  if (err) { fail("翻译异常：" + str(err && err.message ? err.message : err)); return; }
   if (!out) { flashBar(); return; }
   const cur = inputText(v);
-  if (cur !== src || !visible(v)) { flashBar(); return; }
-  writeText(v, out);
+  if (cur !== src || !visible(v)) { hintBar("!", 1200, cls("UIColor").systemRedColor()); return; }
+  const ok = writeText(v, out);
+  hintBar(ok ? "✓" : "!", ok ? 900 : 1200, ok ? null : cls("UIColor").systemRedColor());
 }
 function doClear() {
   const v = chooseInput();
@@ -492,6 +507,8 @@ function ensureBar() {
     // The sheet is modal: while it is open the bar stays below it and is not raised again,
     // or the 2 s ensureBar tick would keep covering the sheet with the bar.
     if (sheet) {
+      const scv = scrim ? scrim.superview() : null;
+      if (scrim && (scv == null || !isSame(scv, w))) { w.addSubview_(scrim); }
       const ssv = sheet.superview();
       if (ssv == null || !isSame(ssv, w)) w.addSubview_(sheet);
       w.bringSubviewToFront_(sheet);
@@ -505,27 +522,59 @@ function statusText() {
   if (!state.ent) return "无凭据";
   const days = state.entT ? Math.max(0, (state.entT - t) / 86400000).toFixed(1) : "?";
   const hrs = state.entX ? Math.max(0, (state.entX - t) / 3600000).toFixed(1) : "?";
-  return "试用 " + days + " 天 · 凭据 " + hrs + " 小时" + (state.tokenLeft >= 0 ? " · 免费 " + state.tokenLeft : "");
+  // Short forms: the full wording needed ~214 pt, the line only has ~236 pt at 11 pt on a 272 pt sheet.
+  return "试用 " + days + "天 · 凭据 " + hrs + "h" + (state.tokenLeft >= 0 ? " · 余 " + state.tokenLeft : "");
 }
 function setStatus(msg) {
   if (statusLabel) { try { statusLabel.setText_(msg || statusText()); } catch (e) {} }
 }
+// One place for every failure: keep it in state (so the sheet can show it later) and surface it on the bar.
+function fail(reason, glyph) {
+  state.lastErr = reason || "未知错误";
+  state.lastErrAt = Date.now();
+  try { saveState(); } catch (e) {}
+  try { log("fail:", state.lastErr); } catch (e) {}
+  setStatus(state.lastErr);
+  hintBar(glyph || "!", 1400, cls("UIColor").systemRedColor());
+  return null;
+}
 function setBusyUi(b) {
   try {
-    if (lblT) lblT.setAlpha_(b ? 0.4 : 1);
-    if (lblC) lblC.setAlpha_(b ? 0.4 : 1);
+    if (lblT) { lblT.setAlpha_(b ? 0.55 : 1); lblT.setText_(b ? "…" : barBaseText); }
+    if (lblC) lblC.setAlpha_(b ? 0.35 : 1);
+    if (lblS) lblS.setAlpha_(b ? 0.35 : 1);
   } catch (e) {}
 }
 function flashBar() {
   try {
     if (!lblT) return;
+    lblT.setText_(barBaseText);
     lblT.setTextColor_(cls("UIColor").systemRedColor());
     after(0.8, function () { try { if (lblT) lblT.setTextColor_(cls("UIColor").whiteColor()); } catch (e) {} });
   } catch (e) {}
 }
+// A short result hint on the bar (✓ / !) that always restores the button label.
+function hintBar(glyph, ms, color) {
+  try {
+    if (!lblT) return;
+    barHintTimer++;
+    const my = barHintTimer;
+    lblT.setText_(glyph);
+    if (color) lblT.setTextColor_(color);
+    after(ms / 1000, function () {
+      if (my !== barHintTimer) return;
+      try {
+        if (!lblT) return;
+        lblT.setText_(barBaseText);
+        lblT.setTextColor_(cls("UIColor").whiteColor());
+      } catch (e) {}
+    });
+  } catch (e) {}
+}
 function closeSheet() {
   if (sheet) { try { sheet.removeFromSuperview(); } catch (e) {} }
-  sheet = null; sheetLayout = null; statusLabel = null;
+  if (scrim) { try { scrim.removeFromSuperview(); } catch (e) {} }
+  sheet = null; sheetLayout = null; statusLabel = null; scrim = null;
 }
 function openSheet() {
   const w = mainWindow();
@@ -546,6 +595,13 @@ function openSheet() {
     const sx = barOnRight ? sideMargin : ww - sideMargin - sw;
     const pad = 18, rowH = 46, rowGap = 8;
     let y = 18;
+    // A full-screen scrim under the sheet: tapping anywhere outside closes it (standard iOS behaviour)
+    // and it stops the chat below from receiving that tap.
+    const sc = cls("UIImageView").alloc().initWithFrame_([0, 0, ww, wh]);
+    sc.setBackgroundColor_(uiColor(0, 0, 0, 0.28));
+    sc.setUserInteractionEnabled_(true);
+    sc.setTag_(TAG_SCRIM);
+    scrim = sc;
     const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 400]);
     box.setBackgroundColor_(uiColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], 0.96));
     box.setUserInteractionEnabled_(true);
@@ -558,23 +614,33 @@ function openSheet() {
       BL.setShadowOpacity_(0.3);
       BL.setShadowRadius_(14);
     }
-    // Header: title left, status right, one shared baseline and one shared height.
-    const titleW = 96;
-    const title = mkLabel("越聊翻译", [pad, y, titleW, 22], 16, 0.4, 0);
+    // Header: title on its own line, status on the next one at full width.
+    // (Side by side the status needs ~214 pt but only had ~140 pt, so it was squeezed.)
+    const title = mkLabel("越聊翻译", [pad, y, sw - pad * 2, 22], 16, 0.4, 0);
     box.addSubview_(title);
-    statusLabel = mkLabel(statusText(), [pad + titleW, y, sw - pad * 2 - titleW, 22], 11, 0.0, 2);
+    y += 24;
+    statusLabel = mkLabel(statusText(), [pad, y, sw - pad * 2, 16], 11, 0.0, 0);
     statusLabel.setTextColor_(whiteColor(0.55));
     box.addSubview_(statusLabel);
-    y += 22 + 14;
+    y += 16 + 12;
     box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
     y += 16;
+    // Last failure, if any: the reason a tap did nothing, kept until it is fixed or cleared.
+    if (state.lastErr) {
+      const errLine = mkLabel("上次： " + state.lastErr, [pad, y, sw - pad * 2, 18], 11, 0.0, 0);
+      errLine.setTextColor_(cls("UIColor").systemRedColor());
+      box.addSubview_(errLine);
+      y += 20;
+      box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
+      y += 14;
+    }
     sheetLayout = { rows: [], refresh: null, newacc: null, pad: pad, sw: sw };
     const cur = presetKey();
     for (let i = 0; i < MENU_KEYS.length; i++) {
       const key = MENU_KEYS[i];
       const isCur = key === cur;
-      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], 15, isCur ? 0.4 : 0.23, isCur ? 1 : 0);
-      chip(r, isCur ? accentColor(0.9) : whiteColor(0.07), 12);
+      const r = mkLabel(isCur ? "✓  " + key : key, [pad, y, sw - pad * 2, rowH - rowGap], ROW_FONT, isCur ? 0.4 : 0.23, isCur ? 1 : 0);
+      chip(r, isCur ? accentColor(0.9) : whiteColor(0.07), ROW_R);
       if (!isCur) r.setTextColor_(whiteColor(0.9));
       box.addSubview_(r);
       sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key, label: r });
@@ -583,19 +649,20 @@ function openSheet() {
     y += 4;
     box.addSubview_(mkHairline([pad, y, sw - pad * 2, 1], 0.1));
     y += 14;
-    // Footer buttons: same 38pt height as a row's visible pill, not taller than the list above them.
-    const BH = 38, BW = (sw - pad * 2 - 10) / 2;
-    const b1 = chip(mkLabel("续期", [pad, y, BW, BH], 14, 0.3), whiteColor(0.14), 11);
+    // Footer buttons: same height, font size and corner radius as a list row, so the two read as one system.
+    const BH = rowH - rowGap, BW = (sw - pad * 2 - 10) / 2;
+    const b1 = chip(mkLabel("续期", [pad, y, BW, BH], ROW_FONT, 0.3), whiteColor(0.14), ROW_R);
     box.addSubview_(b1);
     sheetLayout.refresh = { x0: pad, y0: y, x1: pad + BW, y1: y + BH };
     const x2 = pad + BW + 10;
-    const b2 = chip(mkLabel("换新号", [x2, y, BW, BH], 14, 0.3), whiteColor(0.14), 11);
+    const b2 = chip(mkLabel("换新号", [x2, y, BW, BH], ROW_FONT, 0.3), whiteColor(0.14), ROW_R);
     box.addSubview_(b2);
     sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + BW, y1: y + BH };
     y += BH + pad;
     const top = Math.max(70, (wh - y) / 2);
     box.setFrame_([sx, top, sw, y]);
     sheet = box;
+    w.addSubview_(sc);
     w.addSubview_(box);
     w.bringSubviewToFront_(box);
   } catch (e) { log("sheet", e); }
@@ -641,6 +708,10 @@ function locInWindow(t) {
 function onTouch(phase, self, touches) {
   let tag = 0;
   try { tag = N(self.tag()); } catch (e) { return; }
+  if (tag === TAG_SCRIM) {
+    if (phase === "ended") { try { closeSheet(); } catch (e) {} }
+    return;
+  }
   if (tag !== TAG_PANEL && tag !== TAG_SHEET) return;
   if (tag === TAG_PANEL) {
     if (phase === "began") {
