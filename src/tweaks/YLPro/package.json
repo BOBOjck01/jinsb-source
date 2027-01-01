@@ -1,0 +1,19 @@
+{
+  "id": "com.hams.ylpro",
+  "name": "YLPro",
+  "version": "1.0.0",
+  "author": "hams",
+  "section": "Apps",
+  "app": "vn.com.vng.zingalo",
+  "description": "zh-vi translate with pronoun presets.",
+  "prefs": [
+    { "key": "preset", "title": "Preset", "kind": "choice", "default": "coupleF", "options": ["coupleF", "coupleM", "father", "mother", "friend", "custom"] },
+    { "key": "region", "title": "Region", "kind": "choice", "default": "south", "options": ["south", "north"] },
+    { "key": "tone", "title": "Tone", "kind": "choice", "default": "friendly", "options": ["friendly", "formal", "business"] },
+    { "key": "pronoun", "title": "Custom: other (anh/em/ba/con)", "kind": "text", "default": "em" },
+    { "key": "self", "title": "Custom: self (anh/em/ba/con)", "kind": "text", "default": "anh" },
+    { "key": "auto", "title": "Auto translate clipboard", "kind": "switch", "default": true },
+    { "key": "direction", "title": "Direction", "kind": "choice", "default": "auto", "options": ["auto", "zh-vi", "vi-zh"] },
+    { "kind": "note", "title": "Floating bar: top = translate, middle = clear, bottom = settings. Re-inject after Zalo restarts." }
+  ]
+}

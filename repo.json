@@ -1,0 +1,19 @@
+{
+ "name": "YL",
+ "description": "",
+ "packages": [
+  {
+   "id": "com.hams.ylpro",
+   "name": "YLPro",
+   "version": "1.0.0",
+   "author": "hams",
+   "description": "zh-vi translate with pronoun presets.",
+   "section": "Apps",
+   "app": "vn.com.vng.zingalo",
+   "file": "packages/com.hams.ylpro-1.0.0.json",
+   "sha256": "9327974a720f8baa783c0ab3eb65c408990fa76b9515b27a11d4477af3b5e5b5",
+   "icon": "icons/com.hams.ylpro.png"
+  }
+ ],
+ "icon": "icon.png"
+}
