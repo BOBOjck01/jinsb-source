@@ -5,13 +5,13 @@
   {
    "id": "com.hams.ylpro",
    "name": "越聊翻译",
-   "version": "1.0.1",
+   "version": "1.0.2",
    "author": "hams",
    "description": "Zalo 悬浮球 · 中越互译 · 人称预设",
    "section": "Apps",
    "app": "vn.com.vng.zingalo",
-   "file": "packages/com.hams.ylpro-1.0.1.json",
-   "sha256": "841b54804acf78d906f59ddbb99ff8bd3f4edb54d0bdfc1d40fb1d136e537eb2",
+   "file": "packages/com.hams.ylpro-1.0.2.json",
+   "sha256": "c9bfe4da343703a4356b8d350f4080f6a287555bce7c3761a45e6c68d13cdb2c",
    "icon": "icons/com.hams.ylpro.png"
   }
  ],

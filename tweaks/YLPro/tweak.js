@@ -385,20 +385,20 @@ function runTask(fn) {
 // ---------- floating bar + sheet views ----------
 function mkLabel(text, frame, size, centered) {
   const l = cls("UILabel").alloc().initWithFrame_(frame);
-  l.text_(text);
-  l.textColor_(cls("UIColor").whiteColor());
-  l.font_(cls("UIFont").systemFontOfSize_weight_(size, 0.23));
-  l.textAlignment_(centered ? 1 : 0);
-  l.userInteractionEnabled_(false);
-  l.backgroundColor_(cls("UIColor").clearColor());
+  l.setText_(text);
+  l.setTextColor_(cls("UIColor").whiteColor());
+  l.setFont_(cls("UIFont").systemFontOfSize_weight_(size, 0.23));
+  l.setTextAlignment_(centered ? 1 : 0);
+  l.setUserInteractionEnabled_(false);
+  l.setBackgroundColor_(cls("UIColor").clearColor());
   return l;
 }
 function buildBar() {
   if (panel) return;
   panel = cls("UIImageView").alloc().initWithFrame_([0, 0, 48, 144]);
-  panel.backgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.94));
-  panel.userInteractionEnabled_(true);
-  panel.tag_(TAG_PANEL);
+  panel.setBackgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.94));
+  panel.setUserInteractionEnabled_(true);
+  panel.setTag_(TAG_PANEL);
   const L = panel.layer();
   L.setCornerRadius_(24);
   L.setBorderWidth_(1);
@@ -454,7 +454,7 @@ function ensureBar() {
     if (sv == null || !isSame(sv, w)) w.addSubview_(panel);
     const b = w.bounds();
     const c = clampCenter(state.fab && state.fab.length === 2 ? state.fab : [N(b[2]) - 40, N(b[3]) * 0.5], w);
-    panel.center_(c);
+    panel.setCenter_(c);
     w.bringSubviewToFront_(panel);
     if (sheet) {
       const ssv = sheet.superview();
@@ -471,19 +471,19 @@ function statusText() {
   return "试用 " + days + " 天 · 凭据 " + hrs + " 小时" + (state.tokenLeft >= 0 ? " · 免费 " + state.tokenLeft : "");
 }
 function setStatus(msg) {
-  if (statusLabel) { try { statusLabel.text_(msg || statusText()); } catch (e) {} }
+  if (statusLabel) { try { statusLabel.setText_(msg || statusText()); } catch (e) {} }
 }
 function setBusyUi(b) {
   try {
-    if (lblT) lblT.alpha_(b ? 0.4 : 1);
-    if (lblC) lblC.alpha_(b ? 0.4 : 1);
+    if (lblT) lblT.setAlpha_(b ? 0.4 : 1);
+    if (lblC) lblC.setAlpha_(b ? 0.4 : 1);
   } catch (e) {}
 }
 function flashBar() {
   try {
     if (!lblT) return;
-    lblT.textColor_(cls("UIColor").systemRedColor());
-    after(0.8, function () { try { if (lblT) lblT.textColor_(cls("UIColor").whiteColor()); } catch (e) {} });
+    lblT.setTextColor_(cls("UIColor").systemRedColor());
+    after(0.8, function () { try { if (lblT) lblT.setTextColor_(cls("UIColor").whiteColor()); } catch (e) {} });
   } catch (e) {}
 }
 function closeSheet() {
@@ -499,9 +499,9 @@ function openSheet() {
     const pad = 14, rowH = 38, rowGap = 6;
     let y = 12;
     const box = cls("UIImageView").alloc().initWithFrame_([0, 0, sw, 300]);
-    box.backgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.98));
-    box.userInteractionEnabled_(true);
-    box.tag_(TAG_SHEET);
+    box.setBackgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(0.09, 0.17, 0.30, 0.98));
+    box.setUserInteractionEnabled_(true);
+    box.setTag_(TAG_SHEET);
     box.layer().setCornerRadius_(18);
     box.layer().setBorderWidth_(1);
     box.layer().setBorderColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.2).CGColor());
@@ -513,7 +513,7 @@ function openSheet() {
     for (let i = 0; i < MENU_KEYS.length; i++) {
       const key = MENU_KEYS[i];
       const r = mkLabel(key, [pad, y, sw - pad * 2, rowH - rowGap], 15, true);
-      r.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, key === cur ? 0.26 : 0.09));
+      r.setBackgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, key === cur ? 0.26 : 0.09));
       r.layer().setCornerRadius_(10);
       box.addSubview_(r);
       sheetLayout.rows.push({ y0: y, y1: y + rowH - rowGap, key: key });
@@ -522,19 +522,19 @@ function openSheet() {
     y += 2;
     const bw = (sw - pad * 2 - 8) / 2;
     const b1 = mkLabel("续期", [pad, y, bw, 38], 15, true);
-    b1.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
+    b1.setBackgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
     b1.layer().setCornerRadius_(10);
     box.addSubview_(b1);
     sheetLayout.refresh = { x0: pad, y0: y, x1: pad + bw, y1: y + 38 };
     const x2 = pad + bw + 8;
     const b2 = mkLabel("换新号", [x2, y, bw, 38], 15, true);
-    b2.backgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
+    b2.setBackgroundColor_(cls("UIColor").colorWithWhite_alpha_(1, 0.16));
     b2.layer().setCornerRadius_(10);
     box.addSubview_(b2);
     sheetLayout.newacc = { x0: x2, y0: y, x1: x2 + bw, y1: y + 38 };
     y += 38 + 12;
     const top = Math.max(70, (wh - y) / 2);
-    box.frame_([(ww - sw) / 2, top, sw, y]);
+    box.setFrame_([(ww - sw) / 2, top, sw, y]);
     sheet = box;
     w.addSubview_(box);
     w.bringSubviewToFront_(box);
@@ -598,7 +598,7 @@ function onTouch(phase, self, touches) {
         if (!barDrag.moved && dx * dx + dy * dy < 64) return;
         barDrag.moved = true;
         const c = clampCenter([barDrag.cx + dx, barDrag.cy + dy], sv);
-        panel.center_(c);
+        panel.setCenter_(c);
         state.fab = c;
       } catch (e) {}
     } else if (phase === "ended") {
@@ -646,8 +646,8 @@ hook("UIImageView", "touchesCancelled:withEvent:", function (self, orig, touches
 onPrefs(function () { setStatus(); });
 onSwitch(function (on) {
   try {
-    if (!on) { closeSheet(); if (panel) panel.hidden_(true); }
-    else if (panel) panel.hidden_(false);
+    if (!on) { closeSheet(); if (panel) panel.setHidden_(true); }
+    else if (panel) panel.setHidden_(false);
   } catch (e) {}
 });
 
